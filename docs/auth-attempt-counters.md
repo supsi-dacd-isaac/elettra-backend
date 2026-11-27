@@ -123,9 +123,10 @@ Startup and authenticated `/api/v1/readiness` check that the table is readable.
 A missing table prevents startup and produces unhealthy readiness, identifying
 migration 012. Application startup never creates or migrates the table itself.
 
-This change has been tested only against disposable local databases. Applying
-the migration to an existing application database and deploying the backend are
-separate operations.
+Automated SQL tests use disposable local databases. Migration 012 has also been
+applied to the combined local workspace database for the live integration check.
+No remote staging or production migration has been performed. Applying it to
+those databases remains a separate deployment operation.
 
 ## Dedicated local tests
 

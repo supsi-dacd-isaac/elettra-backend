@@ -54,18 +54,62 @@ CAPTCHA returns HTTP 403 before password verification. Provider failures return
 HTTP 503. A successful login clears failures but keeps request quotas. See
 [the complete login contract](turnstile.md#conditional-login-api).
 
+When verification is required, obtain a fresh token from the frontend's widget
+for action `login` and send it with the same credentials:
+
+```json
+{
+  "email": "user@example.com",
+  "password": "<user-password>",
+  "captcha_token": "<fresh-turnstile-token-for-login>"
+}
+```
+
+The requirement applies to unknown emails as well as existing users, and follows
+the normalized email across IP changes. A successful CAPTCHA with incorrect
+credentials still fails login and needs a fresh token on retry. Clients should
+retain input fields, inspect `detail.captcha_required`, and never retry
+authentication automatically or log tokens/passwords.
+
 ### 1.2 Register
 ```bash
 curl -X POST http://127.0.0.1:8002/auth/register \
   -H 'Content-Type: application/json' \
   -d '{
     "company_id": "<agency_uuid>",
-    "email": "admin@example.com",
-    "full_name": "Admin User",
+    "email": "new@example.com",
+    "full_name": "New User",
     "password": "Unique!Passw0rdXy",
     "captcha_token": "<turnstile_token_for_register>"
   }'
 ```
+
+The backend verifies the token for action `register` before password-breach
+checking, user lookup or account creation. It assigns role `analyst`; this
+public endpoint does not accept a role choice. Success returns the user profile
+without the CAPTCHA token and does not issue a JWT; sign in separately.
+
+A missing `captcha_token` or invalid request shape returns HTTP 422. Empty,
+rejected, expired or reused verification returns HTTP 403 with structured
+`detail: {code, message}`. Provider/configuration failure returns HTTP 503 and
+`captcha_unavailable`. See [registration details](turnstile.md#registration-api).
+
+### Authentication errors and quotas
+
+| HTTP | Detail code / behavior | Client action |
+| --- | --- | --- |
+| 401 | `invalid_credentials`, or `captcha_required` on the threshold failure; login includes boolean `captcha_required` | Display the generic credential message and mount verification when required |
+| 403 | `captcha_required`, `captcha_invalid`, `captcha_expired_or_duplicate` | Obtain a fresh token before another verified attempt |
+| 422 | FastAPI validation detail, or password-policy validation | Correct the indicated input; a missing registration token needs verification |
+| 429 | Authentication request quota exhausted; `Retry-After` seconds | Wait before retrying; CAPTCHA does not reset quotas |
+| 503 | `captcha_unavailable`, or generic authentication-storage failure | Retry later; verification/storage failure must not grant access |
+
+Login verification errors include `captcha_required: true`. Quotas apply
+independently to login, registration and email availability, across IP, email and
+IP/email pairs. Schema validation happens first. See [default budgets and
+configuration](auth-attempt-counters.md#default-budgets). The defaults of three
+login failures and ten minutes are configurable; clients follow the server hint
+rather than hard-coding their own counter.
 
 ### 1.3 Current User Profile
 ```bash
@@ -76,7 +120,7 @@ curl -H 'Authorization: Bearer $TOKEN' http://127.0.0.1:8002/auth/me
 ```bash
 curl -X PUT http://127.0.0.1:8002/auth/me \
   -H 'Authorization: Bearer $TOKEN' -H 'Content-Type: application/json' \
-  -d '{"full_name": "New Name", "role": "analyst"}'
+  -d '{"full_name": "New Name"}'
 ```
 
 ### 1.5 Update Password

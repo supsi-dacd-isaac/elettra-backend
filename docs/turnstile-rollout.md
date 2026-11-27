@@ -26,6 +26,43 @@ The backend needs `TURNSTILE_MODE`, `TURNSTILE_SECRET_KEY`, and (in real modes)
 arguments, runtime JSON, or source control. Both real modes reject official test
 keys; a local test environment accepts only official test keys.
 
+Keep Cloudflare's dashboard widget mode **Managed**. This controls the visitor
+challenge and is independent of `TURNSTILE_MODE`, which selects the application's
+environment and permitted credential type.
+
+## Connectivity checks
+
+From the browser that will access the frontend, open
+[the Turnstile script](https://challenges.cloudflare.com/turnstile/v0/api.js).
+JavaScript source instead of a network/blocking error confirms that script can
+be downloaded; a complete widget/registration check is still required later.
+
+From the actual API container, run this probe without a secret. Replace the
+container name with the service identified through Docker/Compose labels:
+
+```bash
+docker exec -i elettra-user-staging-api python - <<'PY'
+import urllib.request
+from urllib.error import HTTPError
+
+request = urllib.request.Request(
+    "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+    data=b"response=connectivity-test",
+)
+try:
+    response = urllib.request.urlopen(request, timeout=10)
+except HTTPError as error:
+    response = error
+print("HTTP:", response.code)
+print(response.read().decode())
+PY
+```
+
+Expected: HTTP 400 with `success: false` and `missing-input-secret`. This is a
+successful connectivity check, not a successful CAPTCHA. DNS, TLS or timeout
+errors need investigation from that container. The real widget and a complete
+frontend/backend attempt verify the remaining environment and token checks.
+
 ## Optional backend Compose overlay
 
 This repository's `app` service can receive runtime values via

@@ -124,12 +124,22 @@ Configuration is fail-closed: required keys must be present in the selected
 YAML/JSON file. The application does not silently fill a missing deployment
 configuration.
 
-The [Turnstile authentication protection](docs/turnstile.md) documents CAPTCHA
-configuration, local test keys, the required registration token, and dedicated
-offline tests. The frontend registration form sends these tokens. The backend
-requires login CAPTCHA after three failed attempts; the frontend login form
-mounts the widget in response to that requirement. [Shared authentication counters](docs/auth-attempt-counters.md)
-document request quotas, migration 012, configuration, and disposable local SQL tests.
+Public registration always requires a server-verified Cloudflare Turnstile
+token. Login requires one after repeated incorrect credentials: by default,
+three failures within ten minutes for the normalized email. Ordinary login
+does not call Cloudflare. A successful login clears the failure state without
+resetting request quotas. Missing configuration refuses registration and
+challenged logins; it never bypasses verification.
+
+The [Turnstile authentication guide](docs/turnstile.md) covers configuration,
+local test keys, structured API errors, troubleshooting and dedicated offline
+tests. The matching frontend obtains tokens for registration and conditional
+login. [Shared authentication counters](docs/auth-attempt-counters.md) document
+request quotas, migration 012, configuration, and disposable local SQL tests.
+Apply that migration before starting the updated backend. Use official test
+keys only in explicit local mode, with real outbound HTTPS to Cloudflare;
+staging and production require their own matching widget credentials and exact
+frontend hostnames.
 The [Turnstile environment guide](docs/turnstile-rollout.md) adds the optional
 Compose overlay, repeatable live local check, and later deployment sequence.
 The [final local validation record](docs/turnstile-validation.md) records the

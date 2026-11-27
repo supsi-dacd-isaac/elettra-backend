@@ -57,6 +57,12 @@ For staging the hostname is `isaac-elettra.dacd.supsi.ch`, without `http://`, po
 rejecting unlisted subdomains, even if Cloudflare's widget configuration allows
 them. It also requires the expected action, either `register` or `login`.
 
+Cloudflare's dashboard widget mode **Managed** is separate from this
+application's environment mode. One widget per real environment serves both
+registration and login; their actions distinguish the requests. Official local
+test keys do not require another dashboard widget. An always-pass test widget
+may complete immediately: that checks integration, not real bot detection.
+
 Exported environment variables override the selected YAML/JSON configuration:
 
 | Variable | Setting |
@@ -190,8 +196,33 @@ HTTP 400 JSON responses are interpreted as provider failures, including the
 
 Cloudflare enforces token expiration and redemption. Its replay detection is
 eventually consistent, so this client alone does not guarantee atomic,
-application-level one-time use for concurrent requests. Strict replay protection
-can be added when routes and shared authentication state are integrated.
+application-level one-time use for concurrent requests. The shared login lock
+serializes attempts for one normalized email, but does not implement a global
+token-replay registry across accounts or registration requests.
+
+## Operational troubleshooting
+
+| Symptom | Interpretation and next check |
+| --- | --- |
+| Widget passes, API returns 403 | Check fresh proof, the matching environment's sitekey/secret, exact allowed frontend hostname and expected action |
+| API returns `captcha_unavailable` (503) | Check selected backend settings, credentials and outbound HTTPS from the actual API container |
+| Generic authentication 503 | Check PostgreSQL availability, migration 012/readiness and counter-storage deadlines |
+| HTTP 429 despite successful verification | Independent request quota is exhausted; honor `Retry-After` |
+| Correct password rejected until verification | Expected once the email has reached the failure threshold |
+| Ordinary login has no widget/provider request | Expected below the threshold; configuration is needed when a check is required |
+
+No inbound Cloudflare connection to the private staging server is needed. The
+user's browser loads the widget script and the backend posts to Siteverify over
+outbound HTTPS. Test connectivity from the API container, not just the host.
+An unauthenticated connectivity probe can return HTTP 400 with
+`missing-input-secret`: that demonstrates connectivity, not successful token
+verification. Python's `urllib` raises `HTTPError` on that response; inspect its
+status/body instead of treating it as a network failure. See the
+[environment guide](turnstile-rollout.md#connectivity-checks) for commands.
+
+Never troubleshoot by publishing the secret or logging submitted tokens,
+passwords or JWTs. A successful widget display alone does not verify the
+server-side path, and test keys must not be used to assess production protection.
 
 ## Dedicated offline tests
 
