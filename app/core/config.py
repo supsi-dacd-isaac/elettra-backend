@@ -12,6 +12,8 @@ from typing import List, Optional, Dict, Any, Callable
 from pydantic_settings import BaseSettings
 from pydantic import Field, ValidationError, model_validator, ConfigDict, AliasPath
 
+from app.core.turnstile_config import TurnstileSettings
+
 import logging
 
 logger = logging.getLogger(__name__)
@@ -30,6 +32,7 @@ class Settings(BaseSettings):
         env_file=".env",
         case_sensitive=False,
         extra="allow",  # allow future keys without code changes
+        hide_input_in_errors=True,
     )
 
     # ---- app ----
@@ -52,6 +55,10 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = Field(
         ..., validation_alias=AliasPath("auth", "access_token_expire_minutes")
     )
+
+    # Optional until the public auth routes are connected in the next steps.
+    # A verifier without configuration always refuses verification.
+    turnstile: Optional[TurnstileSettings] = None
 
     # ---- CORS ----
     allowed_origins: List[str] = Field(
@@ -234,6 +241,20 @@ def get_settings() -> Settings:
                 logger.info("Overrode config '%s' from ENV '%s'", ".".join(path_keys), env_key)
             except Exception as exc:
                 logger.error("Failed to apply ENV override %s: %s", env_key, exc)
+
+    # Preserve even empty values so invalid overrides cannot silently fall back
+    # to a different secret/mode from the configuration file. Let Pydantic
+    # validate numeric values; no raw credential values are written to logs.
+    for env_key, field_name in {
+        "TURNSTILE_MODE": "mode",
+        "TURNSTILE_SECRET_KEY": "secret_key",
+        "TURNSTILE_ALLOWED_HOSTNAMES": "allowed_hostnames",
+        "TURNSTILE_TIMEOUT_SECONDS": "timeout_seconds",
+    }.items():
+        raw = os.environ.get(env_key)
+        if raw is not None:
+            value = _as_csv_list(raw) if field_name == "allowed_hostnames" else raw
+            _set_in_nested(cfg_dict, ["turnstile", field_name], value)
 
     try:
         return Settings(**cfg_dict)

@@ -124,6 +124,10 @@ Configuration is fail-closed: required keys must be present in the selected
 YAML/JSON file. The application does not silently fill a missing deployment
 configuration.
 
+The [Turnstile backend foundation](docs/turnstile.md) documents the new optional
+CAPTCHA configuration, local test keys, verification service, and dedicated
+offline tests. Public registration and login are not connected to it yet.
+
 ## Current HVAC policy
 
 New feasibility and yearly runs record the auxiliary-energy policy used for
