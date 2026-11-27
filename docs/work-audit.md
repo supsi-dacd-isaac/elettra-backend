@@ -93,8 +93,9 @@ its explicitly disposable database variables are configured.
 Raw SQL and external import scripts are outside the ORM collector. Future
 business bulk writes must load affected roots or explicitly call
 `record_work_change` for their logical parent; they must not bypass this factory.
-Supervision query APIs, the frontend and retention cleanup remain later steps
-of the [combined implementation contract](supervision-contract.md).
+[Supervision query APIs](supervision-api.md) are implemented in step 6. The
+frontend and physical retention cleanup remain later steps of the
+[combined implementation contract](supervision-contract.md).
 
 Verification on 2026-11-27: 88 targeted tests passed on disposable PostgreSQL 18;
 the complete backend suite passed on isolated PostgreSQL 16 with 1810 passed,

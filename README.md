@@ -148,7 +148,8 @@ reviewed revisions, complete frontend checks, backend scope, and runtime status.
 The [supervision and activity audit contract](docs/supervision-contract.md)
 defines the planned global read-only supervisor, session lifecycle, event
 register, retention and API boundaries for the combined CAPTCHA/supervision
-release. Global inspection APIs and the dashboard are not yet available.
+release. [Global inspection APIs](docs/supervision-api.md) are now implemented;
+the dashboard remains a later step.
 
 [Migration 013](docs/supervision-schema.md) now supplies the database foundations
 for that contract. This backend revision requires it and a restricted application
@@ -165,7 +166,8 @@ Configure a dedicated `AUDIT_HASH_KEY`/`AUDIT_HASH_KEY_VERSION` and perform the
 documented one-way operator activation before starting this revision. Operator
 provisioning is transactional and audited. Work changes and simulation lifecycle
 events now commit with their business state, including background/restart paths;
-global inspection APIs/UI and retention cleanup remain later steps.
+the dedicated inspection APIs expose saved data without computation. The
+frontend and physical retention cleanup remain later steps.
 
 ## Current HVAC policy
 

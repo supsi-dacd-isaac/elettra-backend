@@ -6,6 +6,11 @@ from fastapi import HTTPException, Request
 # Private work is inspected only through the dedicated APIs added in step 6.
 # These existing reads use local SQL/configuration, without external jobs.
 SUPERVISOR_ROUTES = frozenset({
+    *(('GET', '/api/v1/supervision' + path) for path in (
+        '/overview', '/agencies', '/users', '/users/{user_id}', '/sessions', '/events', '/events/{event_id}',
+        '/runs', '/runs/{kind}/{run_id}', '/analyses', '/analyses/{analysis_id}',
+        '/resources/{kind}', '/resources/{kind}/{resource_id}',
+    )),
     ('GET', '/auth/me'),
     ('PUT', '/auth/me'),
     ('PUT', '/auth/me/password'),
@@ -34,6 +39,10 @@ def enforce_route_roles(user, request: Request):
     def walk(dependency):
         allowed = getattr(dependency.call, 'allowed_roles', None)
         if allowed is not None and user.role not in allowed:
+            if getattr(route, 'path', '').startswith('/api/v1/supervision/'):
+                raise HTTPException(status_code=403, detail={
+                    'code': 'supervision_forbidden', 'message': 'Supervisor authorization is required.',
+                })
             raise HTTPException(status_code=403, detail=f'Access denied. Required role: {dependency.call.required_role}')
         for child in dependency.dependencies:
             walk(child)

@@ -1,0 +1,165 @@
+"""SQL attribution for saved work; never updates or backfills historical rows."""
+
+from functools import lru_cache
+
+from sqlalchemy import String, Text, Uuid, and_, case, cast, exists, false, func, literal, null, or_, select, true, union_all
+from sqlalchemy.dialects.postgresql import JSONB
+
+from app.models import (
+    Buses, BusesModels, Depots, ElevationProfileJobs, GtfsAgencies, GtfsRoutes,
+    GtfsTrips, OptimizationRuns, PredictionRuns, Shifts, ShiftsStructures,
+    TripPredictions, Users, YearlyAnalysis,
+)
+
+
+WORK_MODELS = {'prediction': PredictionRuns, 'optimization': OptimizationRuns, 'analysis': YearlyAnalysis,
+               'bus-models': BusesModels, 'buses': Buses, 'depots': Depots, 'shifts': Shifts,
+               'auxiliary-trips': GtfsTrips, 'gtfs-routes': GtfsRoutes}
+UUID_PATTERN = r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+
+
+def _uuid_marker(marker):
+    return case((marker.op('~')(UUID_PATTERN), cast(marker, Uuid)), else_=cast(null(), Uuid))
+
+
+@lru_cache(maxsize=2)
+def _optimization_links(kind):
+    """Expand saved UUID references once, then use indexed UUID joins.
+
+    Avoid a run-by-run JSON containment join across every prediction/shift.
+    CASE guards make malformed legacy JSON and invalid UUID strings inspectable.
+    """
+    columns = [(OptimizationRuns.input_params['shift_ids'], False)] if kind == 'shift' else [
+        (OptimizationRuns.prediction_run_ids, False), (OptimizationRuns.input_params['prediction_run_ids'], False),
+        (OptimizationRuns.input_params['reference_prediction_run_ids'], True),
+    ]
+    queries = []
+    for i, (column, object_values) in enumerate(columns):
+        shape, empty = ('object', '{}') if object_values else ('array', '[]')
+        valid = case((func.jsonb_typeof(column) == shape, column), else_=cast(literal(empty), JSONB))
+        elements = (func.jsonb_each_text(valid).table_valued('key', 'value') if object_values else
+                    func.jsonb_array_elements_text(valid).table_valued('value')).alias(f'{kind}_refs_{i}')
+        queries.append(select(OptimizationRuns.id.label('id'), _uuid_marker(elements.c.value).label('target'))
+                       .select_from(OptimizationRuns).join(elements, true()))
+    return union_all(*queries).cte('optimization_' + kind + '_links')
+
+
+@lru_cache(maxsize=None)
+def work_context(kind):
+    """One row per resource, with conservative consistent-evidence attribution."""
+    model = WORK_MODELS[kind]
+    uid_null = cast(null(), Uuid)
+    owners, agencies = [], []
+    invalid = false()
+    if hasattr(model, 'user_id'):
+        owners.append(select(model.id.label('id'), model.user_id.label('value')))
+    if kind == 'buses':
+        owners.append(select(Buses.id, BusesModels.user_id).join(BusesModels, Buses.bus_model_id == BusesModels.id))
+    if kind == 'shifts':
+        owners.append(select(Shifts.id, Buses.user_id).join(Buses, Shifts.bus_id == Buses.id))
+        agencies.append(select(ShiftsStructures.shift_id.label('id'), GtfsRoutes.agency_id.label('value'))
+                        .select_from(ShiftsStructures).join(GtfsTrips, GtfsTrips.id == ShiftsStructures.trip_id)
+                        .join(GtfsRoutes, GtfsRoutes.id == GtfsTrips.route_id))
+    if kind == 'prediction':
+        owners += [select(PredictionRuns.id, BusesModels.user_id).join(BusesModels, BusesModels.id == PredictionRuns.bus_model_id),
+                   select(PredictionRuns.id, Buses.user_id).join(Shifts, Shifts.id == PredictionRuns.shift_id).join(Buses, Buses.id == Shifts.bus_id)]
+        agencies.append(select(PredictionRuns.id, GtfsRoutes.agency_id).join(ShiftsStructures, ShiftsStructures.shift_id == PredictionRuns.shift_id)
+                        .join(GtfsTrips, GtfsTrips.id == ShiftsStructures.trip_id).join(GtfsRoutes, GtfsRoutes.id == GtfsTrips.route_id))
+        agencies.append(select(PredictionRuns.id, YearlyAnalysis.agency_id_at_creation).join(YearlyAnalysis, YearlyAnalysis.id == PredictionRuns.yearly_analysis_id))
+    if kind == 'optimization':
+        predictions, shifts = _optimization_links('prediction'), _optimization_links('shift')
+        owners += [select(predictions.c.id, PredictionRuns.user_id).join(PredictionRuns, PredictionRuns.id == predictions.c.target),
+                   select(predictions.c.id, BusesModels.user_id).select_from(predictions).join(PredictionRuns, PredictionRuns.id == predictions.c.target)
+                   .join(BusesModels, BusesModels.id == PredictionRuns.bus_model_id),
+                   select(predictions.c.id, Buses.user_id).select_from(predictions).join(PredictionRuns, PredictionRuns.id == predictions.c.target)
+                   .join(Shifts, Shifts.id == PredictionRuns.shift_id).join(Buses, Buses.id == Shifts.bus_id),
+                   select(shifts.c.id, Buses.user_id).select_from(shifts).join(Shifts, Shifts.id == shifts.c.target).join(Buses, Buses.id == Shifts.bus_id)]
+        agencies += [select(predictions.c.id, PredictionRuns.agency_id_at_creation).join(PredictionRuns, PredictionRuns.id == predictions.c.target),
+                     select(predictions.c.id, GtfsRoutes.agency_id).select_from(predictions).join(PredictionRuns, PredictionRuns.id == predictions.c.target)
+                     .join(ShiftsStructures, ShiftsStructures.shift_id == PredictionRuns.shift_id).join(GtfsTrips, GtfsTrips.id == ShiftsStructures.trip_id)
+                     .join(GtfsRoutes, GtfsRoutes.id == GtfsTrips.route_id),
+                     select(shifts.c.id, GtfsRoutes.agency_id).select_from(shifts).join(Shifts, Shifts.id == shifts.c.target)
+                     .join(ShiftsStructures, ShiftsStructures.shift_id == Shifts.id).join(GtfsTrips, GtfsTrips.id == ShiftsStructures.trip_id)
+                     .join(GtfsRoutes, GtfsRoutes.id == GtfsTrips.route_id)]
+    if kind == 'analysis':
+        marker = YearlyAnalysis.features['_owner_user_id'].astext
+        invalid = and_(marker.is_not(None), ~marker.op('~')(UUID_PATTERN))
+        owners += [select(YearlyAnalysis.id, _uuid_marker(marker).label('value')),
+                   select(YearlyAnalysis.id, OptimizationRuns.user_id).join(OptimizationRuns, OptimizationRuns.id == YearlyAnalysis.optimization_run_id),
+                   select(YearlyAnalysis.id, PredictionRuns.user_id).join(PredictionRuns, PredictionRuns.yearly_analysis_id == YearlyAnalysis.id)]
+        agencies += [select(YearlyAnalysis.id, OptimizationRuns.agency_id_at_creation).join(OptimizationRuns, OptimizationRuns.id == YearlyAnalysis.optimization_run_id),
+                     select(YearlyAnalysis.id, PredictionRuns.agency_id_at_creation).join(PredictionRuns, PredictionRuns.yearly_analysis_id == YearlyAnalysis.id),
+                     select(YearlyAnalysis.id, GtfsRoutes.agency_id).join(PredictionRuns, PredictionRuns.yearly_analysis_id == YearlyAnalysis.id)
+                     .join(ShiftsStructures, ShiftsStructures.shift_id == PredictionRuns.shift_id).join(GtfsTrips, GtfsTrips.id == ShiftsStructures.trip_id)
+                     .join(GtfsRoutes, GtfsRoutes.id == GtfsTrips.route_id)]
+        predictions, shifts = _optimization_links('prediction'), _optimization_links('shift')
+        owners += [select(YearlyAnalysis.id, PredictionRuns.user_id).join(predictions, predictions.c.id == YearlyAnalysis.optimization_run_id)
+                   .join(PredictionRuns, PredictionRuns.id == predictions.c.target),
+                   select(YearlyAnalysis.id, Buses.user_id).join(shifts, shifts.c.id == YearlyAnalysis.optimization_run_id)
+                   .join(Shifts, Shifts.id == shifts.c.target).join(Buses, Buses.id == Shifts.bus_id)]
+        agencies += [select(YearlyAnalysis.id, GtfsRoutes.agency_id).join(shifts, shifts.c.id == YearlyAnalysis.optimization_run_id)
+                     .join(ShiftsStructures, ShiftsStructures.shift_id == shifts.c.target).join(GtfsTrips, GtfsTrips.id == ShiftsStructures.trip_id)
+                     .join(GtfsRoutes, GtfsRoutes.id == GtfsTrips.route_id),
+                     select(YearlyAnalysis.id, PredictionRuns.agency_id_at_creation).join(predictions, predictions.c.id == YearlyAnalysis.optimization_run_id)
+                     .join(PredictionRuns, PredictionRuns.id == predictions.c.target),
+                     select(YearlyAnalysis.id, GtfsRoutes.agency_id).join(predictions, predictions.c.id == YearlyAnalysis.optimization_run_id)
+                     .join(PredictionRuns, PredictionRuns.id == predictions.c.target).join(ShiftsStructures, ShiftsStructures.shift_id == PredictionRuns.shift_id)
+                     .join(GtfsTrips, GtfsTrips.id == ShiftsStructures.trip_id).join(GtfsRoutes, GtfsRoutes.id == GtfsTrips.route_id)]
+    if kind == 'auxiliary-trips':
+        marker = ElevationProfileJobs.payload['owner_user_id'].astext
+        owners += [select(ElevationProfileJobs.trip_id.label('id'), _uuid_marker(marker).label('value')),
+                   select(ShiftsStructures.trip_id, Buses.user_id).join(Shifts, Shifts.id == ShiftsStructures.shift_id).join(Buses, Buses.id == Shifts.bus_id)]
+        invalid = select(func.count()).where(ElevationProfileJobs.trip_id == GtfsTrips.id, marker.is_not(None),
+                                            ~marker.op('~')(UUID_PATTERN)).scalar_subquery() > 0
+        agencies.append(select(GtfsTrips.id, GtfsRoutes.agency_id).join(GtfsRoutes, GtfsRoutes.id == GtfsTrips.route_id))
+    if kind == 'gtfs-routes':
+        agencies.append(select(GtfsRoutes.id, GtfsRoutes.agency_id.label('value')))
+    if not owners:
+        owners.append(select(model.id.label('id'), uid_null.label('value')).where(false()))
+    def normalized(query):
+        columns = list(query.selected_columns)
+        return query.with_only_columns(columns[0].label('id'), columns[1].label('value'), maintain_column_froms=True)
+
+    evidence = union_all(*(normalized(query) for query in owners)).cte(kind.replace('-', '_') + '_owners')
+    owner_stats = select(evidence.c.id, func.count(func.distinct(evidence.c.value)).label('n'),
+                         cast(func.min(cast(evidence.c.value, Text)), Uuid).label('owner'))
+    owner_stats = owner_stats.group_by(evidence.c.id).cte(kind.replace('-', '_') + '_owner_stats')
+    agencies.append(select(evidence.c.id, Users.company_id.label('value')).join(Users, Users.id == evidence.c.value))
+    agency_evidence = union_all(*(normalized(query) for query in agencies)).cte(kind.replace('-', '_') + '_agencies')
+    agency_stats = select(agency_evidence.c.id, func.count(func.distinct(agency_evidence.c.value)).label('n'),
+                          cast(func.min(cast(agency_evidence.c.value, Text)), Uuid).label('agency'))
+    agency_stats = agency_stats.group_by(agency_evidence.c.id).cte(kind.replace('-', '_') + '_agency_stats')
+    owner_conflict = func.coalesce(owner_stats.c.n, 0) > 1
+    agency_conflict = func.coalesce(agency_stats.c.n, 0) > 1
+    consistent = and_(~owner_conflict, ~agency_conflict, ~invalid, agency_stats.c.n == 1)
+    recorded_id = getattr(model, 'agency_id_at_creation', uid_null)
+    recorded_name = getattr(model, 'agency_name_at_creation', cast(null(), String))
+    agency_id = case((recorded_id.is_not(None), recorded_id), (consistent, agency_stats.c.agency), else_=uid_null)
+    agency_name = case((recorded_id.is_not(None), recorded_name), (consistent, GtfsAgencies.agency_name), else_=None)
+    source = case((recorded_id.is_not(None), 'recorded'), (consistent, 'derived_current'), else_='unknown')
+    name = getattr(model, 'name', getattr(model, 'trip_short_name', getattr(model, 'route_short_name', literal(None))))
+    query = select(model.id, literal(kind).label('kind'), name.label('name'),
+                   case((and_(~owner_conflict, ~invalid), owner_stats.c.owner), else_=uid_null).label('owner_user_id'),
+                   agency_id.label('agency_id'), agency_name.label('agency_name'), source.label('agency_context_source'),
+                   owner_conflict.label('owner_conflict'), agency_conflict.label('agency_conflict'), invalid.label('invalid_owner'),
+                   (false() if kind == 'gtfs-routes' else func.coalesce(owner_stats.c.n, 0) == 0).label('owner_missing'),
+                   getattr(model, 'created_at', cast(null(), model_created_type())).label('created_at'),
+                   cast(getattr(model, 'status', literal(None)), Text).label('status'),
+                   getattr(model, 'audit_operation_id', uid_null).label('operation_id'),
+                   getattr(model, 'started_at', cast(null(), model_created_type())).label('started_at'),
+                   getattr(model, 'completed_at', cast(null(), model_created_type())).label('completed_at'),
+                   (or_(and_(model.summary.is_not(None), cast(model.summary, Text) != 'null'),
+                        exists(select(1).where(TripPredictions.prediction_run_id == model.id))) if kind == 'prediction'
+                    else and_(model.results.is_not(None), cast(model.results, Text) != 'null') if kind == 'optimization'
+                    else or_(model.features['results'].astext.is_not(None), model.features['energy_summary'].astext.is_not(None))
+                    if kind == 'analysis' else false()).label('result_available'))
+    query = query.select_from(model).outerjoin(owner_stats, owner_stats.c.id == model.id)
+    query = query.outerjoin(agency_stats, agency_stats.c.id == model.id).outerjoin(GtfsAgencies, GtfsAgencies.id == agency_stats.c.agency)
+    if kind == 'auxiliary-trips':
+        query = query.where(GtfsTrips.status != 'gtfs')
+    return query.cte('ctx_' + kind.replace('-', '_'))
+
+
+def model_created_type():
+    from sqlalchemy import DateTime
+    return DateTime(timezone=True)

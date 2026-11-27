@@ -15,6 +15,7 @@ from pydantic import Field, ValidationError, model_validator, ConfigDict, AliasP
 from app.core.turnstile_config import TurnstileSettings
 from app.core.auth_counter_config import AuthCounterSettings
 from app.core.security_audit_config import SecurityAuditSettings
+from app.core.supervision_config import SupervisionSettings
 
 import logging
 
@@ -63,6 +64,7 @@ class Settings(BaseSettings):
     turnstile: Optional[TurnstileSettings] = None
     auth_counters: AuthCounterSettings = Field(default_factory=AuthCounterSettings)
     security_audit: Optional[SecurityAuditSettings] = None
+    supervision: SupervisionSettings = Field(default_factory=SupervisionSettings)
 
     # ---- CORS ----
     allowed_origins: List[str] = Field(

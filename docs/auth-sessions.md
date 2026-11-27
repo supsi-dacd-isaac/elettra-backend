@@ -2,8 +2,9 @@
 
 This implements the session/account portion of the
 [supervision contract](supervision-contract.md). Step 5 now adds
-[work and simulation events](work-audit.md); global supervision APIs/UI remain
-later steps. Existing CAPTCHA actions, error codes,
+[work and simulation events](work-audit.md), and step 6 adds
+[global supervision APIs](supervision-api.md). The frontend remains pending.
+Existing CAPTCHA actions, error codes,
 failure thresholds and request budgets are preserved.
 
 ## Login and token validity

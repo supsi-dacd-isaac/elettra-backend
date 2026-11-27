@@ -1,0 +1,282 @@
+"""Read-only SQL supervision. No ordinary business handler is called here."""
+
+import asyncio
+from datetime import timedelta
+
+from fastapi import HTTPException
+from sqlalchemy import and_, case, func, or_, select, union_all
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.core.supervision_definitions import AUDIT_ACTIONS
+from app.models import AuditEvents, AuthSessions, GtfsAgencies, SupervisionState, Users
+from app.schemas.supervision import (
+    AgencyDistribution, AgencySummary, Coverage, EventSummary, Overview,
+    SessionSummary, SupervisionMeta, SupervisionPage, UserSummary, WorkSummary,
+)
+from app.services.supervision_context import WORK_MODELS, work_context
+from app.services.supervision_privacy import event_metadata
+
+
+def unavailable():
+    return HTTPException(503, detail={'code': 'supervision_unavailable', 'message': 'Supervision is temporarily unavailable.'})
+
+
+def not_found():
+    return HTTPException(404, detail={'code': 'supervision_not_found', 'message': 'Saved record not found.'})
+
+
+def invalid(message):
+    raise HTTPException(422, detail=message)
+
+
+class SupervisionReader:
+    def __init__(self, db, sessions, actor, audit, policy, *, endpoint_templates=()):
+        self.db, self.sessions, self.actor, self.audit, self.policy = db, sessions, actor, audit, policy
+        self.endpoint_templates = frozenset(endpoint_templates)
+
+    async def initialize(self):
+        self.now = await self.db.scalar(select(func.transaction_timestamp()))
+        state = await self.db.get(SupervisionState, True)
+        if state is None:
+            raise unavailable()
+        self.enabled_at = state.activated_at
+        self.activity_cutoff = self.now - timedelta(days=self.policy.activity_retention_days)
+        self.security_cutoff = self.now - timedelta(days=self.policy.security_retention_days)
+        self.session_cutoff = self.now - timedelta(days=self.policy.ended_session_retention_days)
+
+    def window(self, filters, *, default=False, dated=True):
+        start, end = filters.from_, filters.to
+        if not dated and (start is not None or end is not None):
+            invalid('This resource has no recorded creation timestamp; date filters are unsupported.')
+        if start is None and end is None and not default:
+            return None, None
+        end = end or self.now
+        start = start or end - timedelta(days=30)
+        if start >= end or end - start > timedelta(days=366):
+            invalid('The window must be increasing and at most 366 days.')
+        return start, end
+
+    @staticmethod
+    def dates(query, column, window):
+        start, end = window
+        if start is not None:
+            query = query.where(column >= start, column < end)
+        return query
+
+    def meta(self, sources, window=(None, None)):
+        def guaranteed(cutoff):
+            return max(self.enabled_at, cutoff) if self.enabled_at else None
+        cuts = {'logins': guaranteed(self.activity_cutoff), 'submissions': guaranteed(self.activity_cutoff),
+                'security_rejections': guaranteed(self.security_cutoff), 'sessions': guaranteed(self.session_cutoff),
+                'saved_work': None}
+        start, end = window
+        coverage = {}
+        for source in sources:
+            current = source == 'saved_work'
+            complete = current or bool(start is not None and cuts[source] is not None and start >= cuts[source] and end <= self.now)
+            coverage[source] = Coverage(available_from=cuts[source], available_until=self.now, complete=complete,
+                                        current_records_only=current, sampled=source == 'security_rejections')
+        return SupervisionMeta(generated_at=self.now, audit_enabled_at=self.enabled_at,
+                               activity_retained_from=guaranteed(self.activity_cutoff), security_retained_from=guaranteed(self.security_cutoff),
+                               sessions_retained_from=guaranteed(self.session_cutoff),
+                               coverage_complete_for_requested_window=all(c.complete for c in coverage.values()), coverage=coverage)
+
+    def retained_events(self):
+        return or_(and_(AuditEvents.category == 'activity', AuditEvents.occurred_at >= self.activity_cutoff),
+                   and_(AuditEvents.category == 'security', AuditEvents.occurred_at >= self.security_cutoff))
+
+    def valid_sessions(self):
+        return and_(AuthSessions.ended_at.is_(None), AuthSessions.expires_at > self.now)
+
+    def retained_sessions(self):
+        return or_(self.valid_sessions(), func.least(AuthSessions.ended_at, AuthSessions.expires_at) >= self.session_cutoff)
+
+    async def page(self, query, filters, order, mapper, sources, window):
+        total = await self.db.scalar(select(func.count()).select_from(query.subquery()))
+        rows = (await self.db.execute(query.order_by(*order).offset(filters.skip).limit(filters.limit))).mappings().all()
+        items = [mapper(row) for row in rows]
+        return SupervisionPage(items=items, total=total, skip=filters.skip, limit=filters.limit, count=len(items),
+                               has_previous=filters.skip > 0, has_next=filters.skip + len(items) < total,
+                               meta=self.meta(sources, window))
+
+    @staticmethod
+    def search(query, filters, *columns):
+        if filters.q is not None:
+            literal_q = filters.q.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+            query = query.where(or_(*(column.ilike('%' + literal_q + '%', escape='\\') for column in columns)))
+        return query
+
+    def users_query(self):
+        logins = select(AuditEvents.owner_user_id.label('uid'), func.max(AuditEvents.occurred_at).label('last_successful_login_at')).where(
+            AuditEvents.action == 'auth.login_succeeded', self.retained_events()).group_by(AuditEvents.owner_user_id).subquery()
+        sessions = select(AuthSessions.user_id.label('uid'), func.max(AuthSessions.last_seen_at).label('last_seen_at'),
+                          func.count().filter(self.valid_sessions()).label('valid_session_count')).where(self.retained_sessions()).group_by(AuthSessions.user_id).subquery()
+        return select(Users.id, Users.email, Users.full_name, Users.role, Users.company_id.label('agency_id'),
+                      GtfsAgencies.agency_name, Users.created_at, logins.c.last_successful_login_at, sessions.c.last_seen_at,
+                      func.coalesce(sessions.c.valid_session_count, 0).label('valid_session_count')).join(GtfsAgencies, GtfsAgencies.id == Users.company_id).outerjoin(
+                          logins, logins.c.uid == Users.id).outerjoin(sessions, sessions.c.uid == Users.id)
+
+    async def users(self, filters):
+        window = self.window(filters)
+        query = self.dates(self.users_query(), Users.created_at, window)
+        if filters.agency_id:
+            query = query.where(Users.company_id == filters.agency_id)
+        query = self.search(query, filters, Users.email, Users.full_name)
+        return await self.page(query, filters, [Users.created_at.desc(), Users.id.desc()], lambda r: UserSummary(**r),
+                               ['logins', 'sessions', 'saved_work'], window)
+
+    async def sessions_list(self, filters):
+        window = self.window(filters)
+        status = case((AuthSessions.ended_at.is_not(None), 'revoked'), (AuthSessions.expires_at <= self.now, 'expired'), else_='valid')
+        columns = [getattr(AuthSessions, name) for name in SessionSummary.model_fields if name != 'status']
+        query = self.dates(select(*columns, status.label('status')).where(self.retained_sessions()), AuthSessions.created_at, window)
+        for name, column in [('user_id', AuthSessions.user_id), ('agency_id', AuthSessions.agency_id_at_login), ('status', status)]:
+            if getattr(filters, name) is not None:
+                query = query.where(column == getattr(filters, name))
+        return await self.page(query, filters, [AuthSessions.created_at.desc(), AuthSessions.id.desc()], lambda r: SessionSummary(**r), ['sessions'], window)
+
+    def event_dto(self, row):
+        data = dict(row)
+        data['metadata'] = event_metadata(data['action'], data['metadata'], allowed_endpoints=self.endpoint_templates)
+        safe_reasons = {'invalid_credentials', 'permission_denied', 'request_quota_exceeded', 'captcha_required', 'captcha_rejected',
+                        'captcha_invalid', 'captcha_unavailable', 'calculation_failed', 'api_restart', 'worker_failed',
+                        'operator_role_change', 'session_auth_activation'}
+        if data['reason_code'] not in safe_reasons:
+            data['reason_code'] = None
+        return EventSummary(**data)
+
+    def events_query(self):
+        return select(*(getattr(AuditEvents, name) for name in EventSummary.model_fields if name != 'metadata'),
+                      AuditEvents.event_metadata.label('metadata')).where(self.retained_events())
+
+    async def events(self, filters):
+        if filters.action is not None and filters.action not in AUDIT_ACTIONS:
+            invalid('Unknown audit action.')
+        if filters.resource_type is not None and filters.resource_type not in {
+            'user', 'auth_session', 'bus_model', 'bus', 'depot', 'shift', 'yearly_analysis', 'gtfs_route', 'gtfs_trip', 'gtfs_stop',
+            'auxiliary_trip', 'prediction_run', 'optimization_run', 'simulation_operation', 'audit_event',
+        }:
+            invalid('Unknown resource type.')
+        window = self.window(filters, default=True)
+        query = self.dates(self.events_query(), AuditEvents.occurred_at, window)
+        for name, column in [('user_id', AuditEvents.owner_user_id), ('actor_user_id', AuditEvents.actor_user_id),
+                             ('agency_id', AuditEvents.resource_agency_id), ('actor_agency_id', AuditEvents.actor_agency_id),
+                             *((field, getattr(AuditEvents, field)) for field in ('category', 'action', 'resource_type', 'resource_id', 'operation_id'))]:
+            if getattr(filters, name) is not None:
+                query = query.where(column == getattr(filters, name))
+        sources = ['logins', 'submissions'] if filters.category == 'activity' else ['security_rejections'] if filters.category == 'security' else ['logins', 'submissions', 'security_rejections']
+        return await self.page(query, filters, [AuditEvents.occurred_at.desc(), AuditEvents.id.desc()], self.event_dto, sources, window)
+
+    @staticmethod
+    def work_dto(row):
+        data = {key: row[key] for key in WorkSummary.model_fields if key in row}
+        warnings = [label for key, label in [('owner_conflict', 'conflicting_owners'), ('agency_conflict', 'conflicting_agency_evidence'),
+                                            ('invalid_owner', 'invalid_owner_marker'), ('owner_missing', 'unknown_owner')] if row[key]]
+        if row['agency_context_source'] == 'unknown':
+            warnings.append('unknown_agency')
+        start, end = row['started_at'], row['completed_at']
+        if start is not None and end is not None:
+            duration = (end - start).total_seconds()
+            if duration >= 0:
+                data['duration_seconds'] = duration
+            else:
+                warnings.append('invalid_duration')
+        return WorkSummary(**data, integrity_warnings=warnings)
+
+    async def works(self, filters, kinds):
+        dated = all(hasattr(WORK_MODELS[kind], 'created_at') for kind in kinds)
+        window = self.window(filters, dated=dated)
+        contexts = [work_context(kind) for kind in kinds]
+        source = union_all(*(select(context) for context in contexts)).subquery()
+        query = self.dates(select(source), source.c.created_at, window)
+        for name, column in [('user_id', source.c.owner_user_id), ('agency_id', source.c.agency_id),
+                             ('agency_context_source', source.c.agency_context_source), ('kind', source.c.kind),
+                             ('status', source.c.status), ('operation_id', source.c.operation_id)]:
+            value = getattr(filters, name, None)
+            if value is not None:
+                query = query.where(column == value)
+        return await self.page(query, filters, [source.c.created_at.desc().nulls_last(), source.c.id.desc(), source.c.kind.desc()],
+                               self.work_dto, ['saved_work'], window)
+
+    async def agencies(self, filters):
+        window = self.window(filters, dated=False)
+        query = select(GtfsAgencies.id, GtfsAgencies.agency_name.label('name'), GtfsAgencies.agency_timezone.label('timezone'),
+                       select(func.count()).where(Users.company_id == GtfsAgencies.id).scalar_subquery().label('current_user_count'))
+        if filters.agency_id:
+            query = query.where(GtfsAgencies.id == filters.agency_id)
+        query = self.search(query, filters, GtfsAgencies.agency_name)
+        page = await self.page(query, filters, [GtfsAgencies.id.desc()], lambda r: dict(r), ['saved_work'], window)
+        counts = {row['id']: {} for row in page.items}
+        for kind in WORK_MODELS:
+            context = work_context(kind)
+            rows = await self.db.execute(select(context.c.agency_id, func.count()).where(context.c.agency_id.in_(counts)).group_by(context.c.agency_id))
+            for agency, count in rows:
+                counts[agency][kind] = count
+        page.items = [AgencySummary(**row, current_work_counts={kind: counts[row['id']].get(kind, 0) for kind in WORK_MODELS}) for row in page.items]
+        return page
+
+    async def overview(self, filters):
+        window = self.window(filters, default=True)
+        distribution = {}
+        def add(agency, name, field, count):
+            if filters.agency_id is not None and agency != filters.agency_id:
+                return
+            item = distribution.setdefault(agency, AgencyDistribution(agency_id=agency, agency_name=name))
+            setattr(item, field, getattr(item, field) + count)
+        for agency, name, count in await self.db.execute(select(Users.company_id, GtfsAgencies.agency_name, func.count()).join(
+            GtfsAgencies, GtfsAgencies.id == Users.company_id).group_by(Users.company_id, GtfsAgencies.agency_name)):
+            add(agency, name, 'current_users', count)
+        active = select(Users.company_id, GtfsAgencies.agency_name, func.count(func.distinct(Users.id))).join(
+            GtfsAgencies, GtfsAgencies.id == Users.company_id).join(AuthSessions, AuthSessions.user_id == Users.id).where(
+                self.valid_sessions(), AuthSessions.last_seen_at >= self.now - timedelta(minutes=15)).group_by(Users.company_id, GtfsAgencies.agency_name)
+        for agency, name, count in await self.db.execute(active):
+            add(agency, name, 'active_users_last_15_minutes', count)
+        for action, field in [('auth.login_succeeded', 'login_successes'), ('simulation.submitted', 'simulation_submissions')]:
+            query = self.dates(select(AuditEvents.resource_agency_id, func.max(AuditEvents.resource_agency_name), func.count()).where(
+                self.retained_events(), AuditEvents.action == action), AuditEvents.occurred_at, window).group_by(AuditEvents.resource_agency_id)
+            for agency, name, count in await self.db.execute(query):
+                add(agency, name, field, count)
+        statuses = {}
+        for kind in ('prediction', 'optimization'):
+            context = work_context(kind)
+            query = self.dates(select(context.c.agency_id, func.max(context.c.agency_name), context.c.status, func.count()), context.c.created_at, window).group_by(
+                context.c.agency_id, context.c.status)
+            statuses[kind] = dict(total=0, pending=0, running=0, completed=0, failed=0, other=0)
+            for agency, name, status, count in await self.db.execute(query):
+                if filters.agency_id is None or agency == filters.agency_id:
+                    key = status if status in statuses[kind] and status != 'total' else 'other'
+                    statuses[kind][key] += count
+                    statuses[kind]['total'] += count
+                add(agency, name, kind + '_runs', count)
+        security = self.dates(select(func.count()).select_from(AuditEvents).where(self.retained_events(), AuditEvents.category == 'security'), AuditEvents.occurred_at, window)
+        if filters.agency_id:
+            security = security.where(AuditEvents.resource_agency_id == filters.agency_id)
+        items = sorted(distribution.values(), key=lambda i: str(i.agency_id or ''))
+        return Overview(**{'from': window[0], 'to': window[1]},
+                        active_users_last_15_minutes=sum(i.active_users_last_15_minutes for i in items),
+                        login_successes=sum(i.login_successes for i in items), simulation_submissions=sum(i.simulation_submissions for i in items),
+                        security_rejections=await self.db.scalar(security), prediction_runs=statuses['prediction'], optimization_runs=statuses['optimization'],
+                        agency_distribution=items, attribution_bases={'active_users': 'current_affiliation', 'logins': 'login_time_agency',
+                                                                      'saved_work': 'recorded_or_explicitly_derived_agency'},
+                        meta=self.meta(['logins', 'submissions', 'security_rejections', 'sessions', 'saved_work'], window))
+
+    async def detail_audit(self, section, resource_type, resource_id, *, owner=None, agency=None, agency_name=None):
+        # Release the snapshot connection before acquiring a writer, even with a
+        # one-connection pool. The response has already been fully materialized.
+        await self.db.rollback()
+        actor = self.actor
+        async def write():
+            async with self.sessions() as db:
+                db.add(AuditEvents(category='activity', action='supervision.detail_viewed', outcome='succeeded', actor_kind='user',
+                    actor_user_id=actor.user_id, actor_role=actor.role, actor_agency_id=actor.agency_id, actor_agency_name=actor.agency_name,
+                    owner_user_id=owner, resource_agency_id=agency, resource_agency_name=agency_name,
+                    resource_type=resource_type, resource_id=resource_id, session_id=actor.session_id, request_id=actor.request_id,
+                    operation_id=actor.operation_id, event_metadata={'section': section},
+                    deduplication_key=f'supervision:{actor.request_id}:{resource_type}:{resource_id}'))
+                await db.commit()
+        try:
+            await asyncio.wait_for(write(), timeout=self.audit.settings.storage_timeout_seconds)
+        except (SQLAlchemyError, TimeoutError):
+            self.audit.note_failure()
+            raise unavailable() from None
+        self.audit.note_success()

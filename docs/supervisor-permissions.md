@@ -4,7 +4,8 @@ Step 3 implemented the authorization part of the
 [supervision contract](supervision-contract.md), on top of
 [migration 013](supervision-schema.md). Step 4 now adds
 [session issuance, revocation and account/security recording](auth-sessions.md).
-Global inspection APIs/UI and work event producers remain later steps. No
+Step 5 adds [work event producers](work-audit.md), and step 6 adds
+[global inspection APIs](supervision-api.md). The frontend remains pending. No
 supervisor is provisioned by installation, startup or these tests.
 
 ## Server-side boundary
@@ -35,14 +36,15 @@ Existing approved routes are:
 | GET | `/api/v1/user/bus-manufacturers/{manufacturer_id}/models` | Read shared model references |
 | GET | `/api/v1/gtfs/datasets` | Read the affiliated agency's dataset catalogue |
 | GET | `/api/v1/economic/defaults` | Read static local economic defaults |
+| GET | `/api/v1/supervision/...` | The thirteen explicit read routes in the v1 API contract |
 
 All other existing authenticated routes return `403` for a valid supervisor
 session, including private-work GETs, own-account deletion, routing, weather,
 external LCA calls, economic/annual calculations, previews, cache/result updates,
 run submission and all business mutations. Missing/invalid sessions return `401`
 first. Existing public registration/login/catalogue/health endpoints retain
-their public contract and CAPTCHA protections. Future global inspection uses
-dedicated step-6 APIs rather than an ownership bypass in ordinary user routers.
+their public contract and CAPTCHA protections. Global inspection uses the
+dedicated step-6 APIs; ordinary routers retain their ownership scope.
 
 Ordinary users retain their existing ownership/agency scope. Agency-admin user
 lists exclude supervisors; reads and updates of a supervisor return `404`,

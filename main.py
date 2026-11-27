@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import uvicorn
 import textwrap
-from app.routers import shift_planner, agency, auth, economic, environmental, gtfs, simulation, user as user_router, yearly_analysis
+from app.routers import shift_planner, agency, auth, economic, environmental, gtfs, simulation, supervision, user as user_router, yearly_analysis
 from app.core.auth import require_admin
 from app.core.config import get_cached_settings, validate_runtime_secrets
 from app.core.auth_attempts import validate_auth_attempts_schema
@@ -558,6 +558,16 @@ app.add_middleware(
 )
 
 # Include authentication and API routers
+@app.middleware('http')
+async def supervision_cache_control(request, call_next):
+    response = await call_next(request)
+    if request.url.path == '/api/v1/supervision' or request.url.path.startswith('/api/v1/supervision/'):
+        response.headers['Cache-Control'] = 'private, no-store'
+        response.headers.append('Vary', 'Authorization')
+    return response
+
+
+app.include_router(supervision.router, prefix='/api/v1/supervision', tags=['Supervision'])
 app.include_router(auth.router, prefix="/auth", tags=["Authentication"])
 app.include_router(agency.router, prefix="/api/v1/agency", tags=["Agency"])
 app.include_router(shift_planner.router, prefix="/api/v1/user/shift-planner", tags=["Shift planner"])

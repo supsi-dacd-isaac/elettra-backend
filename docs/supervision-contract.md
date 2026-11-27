@@ -4,8 +4,9 @@ Status: version-one implementation contract. Step 2 supplies the
 [database foundations](supervision-schema.md); step 3 adds
 [authorization and operator tooling](supervisor-permissions.md). Step 4 adds
 [session-bound login and account/security activity](auth-sessions.md). Step 5 adds
-[transactional work and simulation events](work-audit.md). Supervision APIs/UI
-and retention cleanup are still pending.
+[transactional work and simulation events](work-audit.md). Step 6 adds
+[global read-only inspection APIs](supervision-api.md). The frontend and physical
+retention cleanup remain pending.
 Date: 2026-11-27.
 Target branches: `codex/captcha-monitoring-supervisor` in backend and frontend.
 
@@ -352,9 +353,11 @@ current-record totals. Active users are distinct user IDs, not session counts.
   For overview/events, omitted values mean the last 30 days ending at server
   `now`; windows over 366 days or `from >= to` return `422`. Other lists include
   all saved records by default and accept the same bounded window explicitly.
-  Users/agency lists filter their creation timestamp, sessions their login time,
+  Users filter their creation timestamp, sessions their login time,
   runs/analyses their creation time, events their occurrence time. Supporting
-  resources without creation timestamps reject date filters with `422`.
+  resources without creation timestamps reject date filters with `422`. Agency
+  rows have no creation timestamp, so their list also rejects date filters;
+  no GTFS or user date is substituted.
 - Applicable filters are `user_id` (owner/target user), `actor_user_id` (events
   only), `agency_id` (work agency, event resource agency or session login agency;
   current affiliation for users), `actor_agency_id` (events only),
