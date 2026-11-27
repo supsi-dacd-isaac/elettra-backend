@@ -145,6 +145,12 @@ Compose overlay, repeatable live local check, and later deployment sequence.
 The [final local validation record](docs/turnstile-validation.md) records the
 reviewed revisions, complete frontend checks, backend scope, and runtime status.
 
+The [supervision and activity audit contract](docs/supervision-contract.md)
+defines the planned global read-only supervisor, session lifecycle, event
+register, retention and API boundaries for the combined CAPTCHA/supervision
+release. It is an implementation specification; supervision is not yet available
+in the runtime.
+
 ## Current HVAC policy
 
 New feasibility and yearly runs record the auxiliary-energy policy used for
