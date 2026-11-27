@@ -45,4 +45,5 @@ taskset --cpu-list "$task_cpus" "$task_python" -m pytest --noconftest -q \
   tests/auth/test_auth_attempts.py tests/auth/test_auth_attempts_pg.py \
   tests/auth/test_registration_captcha.py tests/auth/test_turnstile.py \
   tests/auth/test_login_captcha.py \
+  tests/auth/test_local_turnstile_smoke.py \
   tests/test_runtime_secrets.py

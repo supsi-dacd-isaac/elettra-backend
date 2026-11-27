@@ -4,6 +4,14 @@ This directory contains utility scripts for the Elettra backend project.
 
 ## Available Scripts
 
+### `test_turnstile_local_stack.py`
+
+Runs live registration/login checks through the named `elettra-local` Docker
+frontend at port 55558, using only official Cloudflare test keys. It verifies
+local service/database identity before writing, creates one temporary analyst
+account, and removes it in `finally`. Run with the backend virtualenv and at most
+eight allowed CPUs. See [the environment and test guide](../docs/turnstile-rollout.md).
+
 ### `apply_hybrid_temperature_migration.sh`
 
 Applies and verifies migration 007, which adds hybrid-temperature provenance,

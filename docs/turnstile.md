@@ -12,6 +12,9 @@ always refuses verification; missing configuration never opens registration or
 a login that requires CAPTCHA. A clean login without a token does not contact
 Cloudflare and can still succeed without Turnstile configuration.
 
+For the Compose overlay, environment matrix, live local smoke test, and deployment
+order, see [environment setup and integration checks](turnstile-rollout.md).
+
 ## Local development
 
 Add this section to the ignored local configuration selected by

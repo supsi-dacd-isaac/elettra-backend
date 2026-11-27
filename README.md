@@ -130,6 +130,8 @@ offline tests. The frontend registration form sends these tokens. The backend
 requires login CAPTCHA after three failed attempts; the frontend login form
 mounts the widget in response to that requirement. [Shared authentication counters](docs/auth-attempt-counters.md)
 document request quotas, migration 012, configuration, and disposable local SQL tests.
+The [Turnstile environment guide](docs/turnstile-rollout.md) adds the optional
+Compose overlay, repeatable live local check, and later deployment sequence.
 
 ## Current HVAC policy
 

@@ -1,0 +1,10 @@
+# Optional overlay for this repository's `app` service. Supply values through
+# the process environment or an ignored env file; never commit real secrets.
+# Works with docker-compose.yml or docker-compose.external.yml.
+services:
+  app:
+    environment:
+      TURNSTILE_MODE: ${TURNSTILE_MODE:?Set local, staging or production explicitly}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:?Set the backend-only Turnstile secret}
+      TURNSTILE_ALLOWED_HOSTNAMES: ${TURNSTILE_ALLOWED_HOSTNAMES:-}
+      TURNSTILE_TIMEOUT_SECONDS: ${TURNSTILE_TIMEOUT_SECONDS:-5}
