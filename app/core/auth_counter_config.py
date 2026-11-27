@@ -19,5 +19,6 @@ class AuthCounterSettings(BaseModel):
     ))
     email_check: RequestLimitPolicy = Field(default_factory=lambda: RequestLimitPolicy(pair_limit=20))
     failure_window_seconds: int = Field(default=600, gt=0, le=86400)
+    login_failure_threshold: int = Field(default=3, gt=0, le=1000)
     cleanup_batch_size: int = Field(default=64, gt=0, le=1000)
     storage_timeout_seconds: float = Field(default=5, gt=0, le=30, allow_inf_nan=False)

@@ -1,14 +1,16 @@
-# Turnstile registration protection
+# Turnstile authentication protection
 
 Public registration now requires a token verified by the asynchronous Siteverify
-client. Login does not require CAPTCHA yet; conditional login protection is a
-later step. The frontend registration form obtains a token from the reusable
-widget and sends it to this endpoint.
+client. Login requires a token after repeated incorrect credentials. The frontend
+registration form obtains a token from the reusable widget; displaying the
+conditional login widget is the next frontend step.
 
 An absent `turnstile` section still allows the rest of the application to start,
 but registration returns HTTP 503. An explicitly configured section is validated
 when settings load, before the application starts. `TurnstileVerifier(None)`
-always refuses verification; missing configuration never opens registration.
+always refuses verification; missing configuration never opens registration or
+a login that requires CAPTCHA. A clean login without a token does not contact
+Cloudflare and can still succeed without Turnstile configuration.
 
 ## Local development
 
@@ -105,6 +107,56 @@ The existing generic duplicate-email error and default `analyst` role remain in
 place after a successful verification. The authenticated admin user-creation
 endpoint is outside public registration and does not require this token.
 
+## Conditional login API
+
+`POST /auth/login` retains `email` and `password`, and accepts an optional,
+write-only `captcha_token`. After 3 incorrect credential checks in a rolling
+600-second window for the normalized email, the next attempt requires a token
+verified for action `login`. Changing IP address or email case does not reset
+this state. Existing accounts and unknown emails follow the same logic.
+
+Incorrect credentials return HTTP 401 with `WWW-Authenticate: Bearer` and:
+
+```json
+{
+  "detail": {
+    "code": "invalid_credentials",
+    "message": "Incorrect email or password",
+    "captcha_required": false
+  }
+}
+```
+
+The third failure still returns HTTP 401 with the same generic message, but
+`code: "captcha_required"` and `captcha_required: true`. This tells the frontend
+to mount the widget before the next attempt. Clients must inspect this structured
+detail rather than expecting the former plain-string credential error.
+
+Once required, a missing/empty token returns HTTP 403 and `captcha_required`
+without checking the password, even if it is correct. Rejected or expired tokens
+use the same 403 codes as registration; provider/configuration failures return
+HTTP 503 and `captcha_unavailable`. These responses include
+`captcha_required: true`. CAPTCHA failure does not add password failures or
+clear them, but still consumes the separate request quota.
+
+Any supplied token is verified, even below the failure threshold. A successful
+CAPTCHA followed by an incorrect password returns HTTP 401 and leaves the gate
+active; the next attempt needs a fresh token. Only successful credential
+authentication clears failures. The JWT response is unchanged. Failure state is
+committed before returning HTTP 401 or issuing a JWT, and successful login does
+not reset request quotas. Expiry naturally removes the requirement.
+
+The [shared counter settings](auth-attempt-counters.md) configure threshold and
+retention. The failure row remains locked through verification, credential
+lookup and outcome recording, so parallel attempts cannot bypass the threshold.
+Credential lookup uses that same database connection. Storage/credential-query
+deadlines and the provider's own timeout bound these phases independently;
+cancellation rolls back and releases the lock. Database failures return generic
+HTTP 503, without an in-memory fallback.
+
+The existing frontend can perform clean logins, but cannot yet submit a challenge
+after this gate activates. Complete the next frontend step before deployment.
+
 ## Verification service
 
 ```python
@@ -152,6 +204,7 @@ require the staging stack. From the backend repository, run:
 ELETTRA_CONFIG_FILE=config/elettra-config.image.yaml PYTHONPATH=. \
   taskset --cpu-list 0-7 .venv/bin/python -m pytest --noconftest -q \
   tests/auth/test_turnstile.py tests/auth/test_registration_captcha.py \
+  tests/auth/test_login_captcha.py \
   tests/test_runtime_secrets.py
 ```
 

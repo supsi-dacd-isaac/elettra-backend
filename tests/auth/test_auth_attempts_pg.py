@@ -18,6 +18,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.core.auth_attempts import AttemptLimit, AuthRequestLimiter, PostgresAuthAttemptStore, validate_auth_attempts_schema
 from app.core.auth_counter_config import AuthCounterSettings, RequestLimitPolicy
 from app.models import AuthAttemptCounters
+from app.core.login_protection import LoginProtection
+from test_support.captcha import CAPTCHA_TEST_TOKEN, offline_turnstile_verifier
 
 
 MIGRATION = Path(__file__).resolve().parents[2] / "db/migrations/012_auth_attempt_counters.sql"
@@ -328,25 +330,243 @@ async def test_request_budgets_commit_before_captcha_rejection(sessions):
 
 @pytest.mark.asyncio
 async def test_login_uses_shared_limits_before_checking_credentials(sessions, monkeypatch):
-    from app.database import get_async_session
     from app.routers import auth
     application = FastAPI()
     application.include_router(auth.router, prefix="/auth")
     policy = RequestLimitPolicy(ip_limit=2, account_limit=2, pair_limit=2)
     limiter = AuthRequestLimiter(store(sessions), AuthCounterSettings(login=policy))
     application.dependency_overrides[auth.get_auth_rate_limiter] = lambda: limiter
+    application.dependency_overrides[auth.get_login_protection] = lambda: LoginProtection(
+        store(sessions), AuthCounterSettings(), offline_turnstile_verifier(),
+    )
     authenticate = AsyncMock(return_value=None)
     monkeypatch.setattr(auth, "authenticate_user", authenticate)
 
-    async def unused_session():
-        yield object()
-
-    application.dependency_overrides[get_async_session] = unused_session
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url="http://test") as client:
         payload = {"email": "test@example.com", "password": "invalid"}
         assert (await client.post("/auth/login", json=payload)).status_code == 401
         assert (await client.post("/auth/login", json=payload)).status_code == 401
         assert (await client.post("/auth/login", json=payload)).status_code == 429
     assert authenticate.await_count == 2
-    # Failed-login tracking is prepared but is only connected in step 6.
-    assert await store(sessions).count_login_failures("test@example.com") == 0
+    assert await store(sessions).count_login_failures("test@example.com") == 2
+
+
+@pytest.fixture
+def protected_login(sessions, monkeypatch):
+    """The actual route/guard/store with only credentials and provider offline."""
+    from app.routers import auth
+
+    application = FastAPI()
+    application.include_router(auth.router, prefix="/auth")
+    policy = RequestLimitPolicy(ip_limit=100, account_limit=100, pair_limit=100)
+    settings = AuthCounterSettings(login=policy)
+    verifier = offline_turnstile_verifier()
+    verify = AsyncMock(wraps=verifier.verify)
+    captcha = SimpleNamespace(verify=verify)
+    authenticate = AsyncMock(return_value=None)
+    monkeypatch.setattr(auth, "authenticate_user", authenticate)
+    # A new guard/store per request models separate workers, not shared memory.
+    application.dependency_overrides[auth.get_login_protection] = lambda: LoginProtection(
+        store(sessions), settings, captcha,
+    )
+    application.dependency_overrides[auth.get_auth_rate_limiter] = lambda: AuthRequestLimiter(store(sessions), settings)
+    return SimpleNamespace(
+        app=application, settings=settings, verify=verify, authenticate=authenticate,
+        sessions=sessions, store=store(sessions),
+    )
+
+
+async def login_request(context, *, email="test@example.com", token=None, address="8.8.8.8", password="invalid"):
+    transport = httpx.ASGITransport(app=context.app, client=(address, 12345))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        payload = {"email": email, "password": password}
+        if token is not None:
+            payload["captcha_token"] = token
+        return await client.post("/auth/login", json=payload)
+
+
+@pytest.mark.asyncio
+async def test_third_failure_requires_next_captcha_and_verified_success_resets_only_failures(protected_login):
+    import jwt
+    from uuid import uuid4
+    from app.routers import auth
+
+    context = protected_login
+    for index in range(3):
+        response = await login_request(context)
+        assert response.status_code == 401
+        assert response.json()["detail"]["captcha_required"] is (index == 2)
+    assert await context.store.count_login_failures("test@example.com") == 3
+    assert (await login_request(context)).status_code == 403
+    user_id = uuid4()
+    context.authenticate.return_value = SimpleNamespace(id=user_id)
+    assert (await login_request(context, password="correct")).status_code == 403
+    assert context.authenticate.await_count == 3  # Even a correct password cannot bypass CAPTCHA.
+    response = await login_request(context, token=CAPTCHA_TEST_TOKEN, password="correct")
+    assert response.status_code == 200
+    claims = jwt.decode(response.json()["access_token"], auth.settings.secret_key, algorithms=[auth.settings.algorithm])
+    assert claims["sub"] == str(user_id)
+    assert await context.store.count_login_failures("test@example.com") == 0
+    # Request quotas survive successful CAPTCHA/login and failure-state cleanup.
+    assert sorted(len(row.events) for row in await rows(context.sessions)) == [6, 6, 6]
+    assert (await login_request(context, password="correct")).status_code == 200
+    context.verify.assert_awaited_once_with(CAPTCHA_TEST_TOKEN, action="login")
+
+
+@pytest.mark.asyncio
+async def test_valid_captcha_with_bad_password_preserves_gate_and_invalid_captcha_does_not_reset_it(protected_login):
+    context = protected_login
+    for _ in range(3):
+        await login_request(context)
+    rejected = await login_request(context, token="rejected-token")
+    assert rejected.status_code == 403
+    assert rejected.json()["detail"]["code"] == "captcha_invalid"
+    assert await context.store.count_login_failures("test@example.com") == 3
+    assert context.authenticate.await_count == 3
+    response = await login_request(context, token=CAPTCHA_TEST_TOKEN)
+    assert response.status_code == 401
+    assert response.json()["detail"]["code"] == "captcha_required"
+    assert await context.store.count_login_failures("test@example.com") == 4
+    assert (await login_request(context)).status_code == 403
+    assert context.authenticate.await_count == 4
+
+
+@pytest.mark.asyncio
+async def test_failure_gate_follows_normalized_email_across_ips_and_unknown_accounts(protected_login):
+    context = protected_login
+    for index, email in enumerate([" Test@Example.COM ", "test@example.com", "TEST@EXAMPLE.COM"]):
+        assert (await login_request(context, email=email, address=f"198.51.100.{index + 1}")).status_code == 401
+    assert (await login_request(context, address="1.1.1.1")).status_code == 403
+    assert await context.store.count_login_failures("test@example.com") == 3
+    assert (await login_request(context, email="different@example.com")).status_code == 401
+    assert await context.store.count_login_failures("different@example.com") == 1
+    context.verify.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_expired_failure_window_allows_login_without_captcha(protected_login):
+    from uuid import uuid4
+    context = protected_login
+    for _ in range(3):
+        await login_request(context)
+    key = context.store._key("login_failures", "account", "test@example.com", 600)
+    async with context.sessions() as session, session.begin():
+        await session.execute(text(
+            "UPDATE public.auth_attempt_counters SET events=array_fill(clock_timestamp()-interval '601 seconds', ARRAY[3]), "
+            "expires_at=clock_timestamp()-interval '1 second' WHERE key_hash=:key"
+        ), {"key": key})
+    context.authenticate.return_value = SimpleNamespace(id=uuid4())
+    assert (await login_request(context)).status_code == 200
+    context.verify.assert_not_awaited()
+    assert await context.store.count_login_failures("test@example.com") == 0
+
+
+@pytest.mark.asyncio
+async def test_parallel_password_attempts_cannot_bypass_the_three_failure_gate(protected_login):
+    context = protected_login
+
+    async def incorrect(*args):
+        await asyncio.sleep(0)  # Yield while the DB lock is held to force contention.
+        return None
+
+    context.authenticate.side_effect = incorrect
+    responses = await asyncio.gather(*(login_request(context) for _ in range(18)))
+    assert [response.status_code for response in responses].count(401) == 3
+    assert [response.status_code for response in responses].count(403) == 15
+    assert context.authenticate.await_count == 3
+    assert await context.store.count_login_failures("test@example.com") == 3
+    context.verify.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_locked_failure_row_times_out_closed_and_recovers_after_release(protected_login):
+    from uuid import uuid4
+    context = protected_login
+    await context.store.record_login_failure("test@example.com")
+    context.settings.storage_timeout_seconds = 0.05
+    key = context.store._key("login_failures", "account", "test@example.com", 600)
+    async with context.sessions() as session, session.begin():
+        await session.scalar(select(AuthAttemptCounters).where(AuthAttemptCounters.key_hash == key).with_for_update())
+        assert (await login_request(context)).status_code == 503
+        context.authenticate.assert_not_awaited()
+    assert await context.store.count_login_failures("test@example.com") == 1
+    context.settings.storage_timeout_seconds = 5
+    context.authenticate.return_value = SimpleNamespace(id=uuid4())
+    assert (await login_request(context)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_cancelling_password_lookup_rolls_back_and_releases_failure_lock(protected_login):
+    from uuid import uuid4
+    context = protected_login
+    await context.store.record_login_failure("test@example.com")
+    started = asyncio.Event()
+
+    async def stalled(*args):
+        started.set()
+        await asyncio.Event().wait()
+
+    context.authenticate.side_effect = stalled
+    task = asyncio.create_task(login_request(context))
+    await asyncio.wait_for(started.wait(), 2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert await context.store.count_login_failures("test@example.com") == 1
+    context.authenticate.side_effect = None
+    context.authenticate.return_value = SimpleNamespace(id=uuid4())
+    assert (await login_request(context)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_actual_login_dependencies_password_hash_query_and_jwt_on_disposable_database(sessions, monkeypatch):
+    """Exercise the unmocked credential path and all real dependency factories."""
+    from uuid import uuid4
+    import jwt
+    from app.models import Base, GtfsAgencies, Users
+    from app.routers import auth
+
+    # Only these two real model tables are needed by credential authentication.
+    # `sessions` has already verified the disposable loopback DB target.
+    tables = [GtfsAgencies.__table__, Users.__table__]
+    async with sessions() as session, session.begin():
+        connection = await session.connection()
+        await connection.run_sync(lambda sync: Base.metadata.create_all(sync, tables=tables))
+        agency_id, user_id = uuid4(), uuid4()
+        session.add(GtfsAgencies(
+            id=agency_id, gtfs_agency_id="captcha-test", agency_name="Test agency",
+            agency_url="https://example.com", agency_timezone="Europe/Zurich",
+        ))
+        await session.flush()
+        session.add(Users(
+            id=user_id, company_id=agency_id, email="real@example.com", full_name="Test user",
+            role="analyst", password_hash=auth.get_password_hash("Synthetic!Passw0rdXy"),
+        ))
+    try:
+        monkeypatch.setattr(auth, "AsyncSessionLocal", sessions)
+        monkeypatch.setattr(auth, "settings", auth.settings.model_copy(update={"auth_counters": AuthCounterSettings()}))
+        application = FastAPI()
+        application.include_router(auth.router, prefix="/auth")
+        application.dependency_overrides[auth.get_turnstile_verifier] = offline_turnstile_verifier
+        context = SimpleNamespace(app=application)
+        for index in range(3):
+            response = await login_request(context, email=" REAL@EXAMPLE.COM ")
+            assert response.status_code == 401
+            assert response.json()["detail"]["captcha_required"] is (index == 2)
+        assert (await login_request(context, email="real@example.com", password="Synthetic!Passw0rdXy")).status_code == 403
+        response = await login_request(context, email="REAL@example.com", password="Synthetic!Passw0rdXy", token=CAPTCHA_TEST_TOKEN)
+        assert response.status_code == 200
+        claims = jwt.decode(response.json()["access_token"], auth.settings.secret_key, algorithms=[auth.settings.algorithm])
+        assert claims["sub"] == str(user_id)
+        assert (await login_request(context, email="real@example.com", password="Synthetic!Passw0rdXy")).status_code == 200
+        assert await auth.get_auth_attempt_store().count_login_failures("real@example.com") == 0
+        # The unknown-email response has the same public contract as bad credentials.
+        missing = await login_request(context, email="missing@example.com")
+        assert missing.status_code == 401
+        assert missing.json()["detail"] == {
+            "code": "invalid_credentials", "message": "Incorrect email or password", "captcha_required": False,
+        }
+    finally:
+        async with sessions() as session, session.begin():
+            connection = await session.connection()
+            await connection.run_sync(lambda sync: Base.metadata.drop_all(sync, tables=tables))

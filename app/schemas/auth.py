@@ -20,6 +20,11 @@ class UserLogin(BaseModel):
     # Accept any string; invalid formats will be treated as auth failure (401)
     email: str
     password: str
+    captcha_token: Optional[SecretStr] = Field(
+        default=None, exclude=True, repr=False,
+        description="Turnstile token; required after repeated failed login attempts",
+        json_schema_extra={"maxLength": 2048},
+    )
 
 
 class Token(BaseModel):

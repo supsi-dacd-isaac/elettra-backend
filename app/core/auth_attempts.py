@@ -1,6 +1,7 @@
 """Atomic PostgreSQL sliding windows shared by every authentication worker."""
 
 import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 import hashlib
@@ -36,6 +37,41 @@ class AttemptLimit:
 
 class AttemptStore(Protocol):
     async def consume_limits(self, limits: tuple[AttemptLimit, ...], *, cleanup_batch_size: int) -> int: ...
+
+
+class LoginFailureWindow:
+    """A locked failure row and the session used for the credential lookup.
+
+    Keep authentication in this session too: taking a second pooled connection
+    while holding the counter lock can starve the pool under concurrent logins.
+    """
+
+    def __init__(self, session, row, window_seconds, timeout_seconds):
+        self.session = session
+        self._row = row
+        self._window_seconds = window_seconds
+        self._timeout_seconds = timeout_seconds
+
+    @property
+    def count(self) -> int:
+        return len(self._row.events)
+
+    async def _now(self):
+        return await asyncio.wait_for(
+            self.session.scalar(select(func.clock_timestamp())), self._timeout_seconds,
+        )
+
+    async def record_failure(self) -> int:
+        now = await self._now()
+        events = PostgresAuthAttemptStore._recent(self._row, now, self._window_seconds) + [now]
+        self._row.events = sorted(events)[-1000:]
+        self._row.expires_at = max(self._row.events) + timedelta(seconds=self._window_seconds)
+        return self.count
+
+    async def clear(self) -> None:
+        now = await self._now()
+        self._row.events = []
+        self._row.expires_at = now
 
 
 class PostgresAuthAttemptStore:
@@ -124,6 +160,38 @@ class PostgresAuthAttemptStore:
                 row.expires_at = max(row.events) + timedelta(seconds=window_seconds)
                 await self._cleanup(session, 64)
                 return len(row.events)
+
+    @asynccontextmanager
+    async def login_failure_window(
+        self, account: str, *, window_seconds: int, timeout_seconds: float, cleanup_batch_size: int,
+    ):
+        """Serialize check, authentication and outcome across all workers.
+
+        The caller must raise credential rejection only after leaving this
+        context so its recorded failure commits. Provider errors/cancellation
+        roll back and release the lock without counting a password attempt.
+        """
+        if not 1 <= window_seconds <= 86400 or not 0 < timeout_seconds <= 30:
+            raise ValueError("Invalid login failure window or deadline")
+        key = self._key("login_failures", "account", account.strip().casefold(), window_seconds)
+        async with self.session_factory() as session:
+            async def open_window():
+                row = await self._locked_row(session, key)
+                now = await session.scalar(select(func.clock_timestamp()))
+                row.events = self._recent(row, now, window_seconds)
+                return LoginFailureWindow(session, row, window_seconds, timeout_seconds)
+
+            async def commit_window():
+                await self._cleanup(session, cleanup_batch_size)
+                await session.commit()
+
+            try:
+                window = await asyncio.wait_for(open_window(), timeout_seconds)
+                yield window
+                await asyncio.wait_for(commit_window(), timeout_seconds)
+            except BaseException:
+                await session.rollback()
+                raise
 
     async def count_login_failures(self, account: str, *, window_seconds: int = 600) -> int:
         if not 1 <= window_seconds <= 86400:

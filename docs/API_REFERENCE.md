@@ -45,6 +45,15 @@ Response:
 {"access_token": "<jwt>", "token_type": "bearer"}
 ```
 
+After three incorrect credential checks for the normalized email within ten
+minutes, the next login also requires `captcha_token` for Turnstile action
+`login`. Incorrect credentials return HTTP 401 with structured
+`detail: {code, message, captcha_required}`; the third failure sets
+`code: "captcha_required"` and `captcha_required: true`. Missing/invalid required
+CAPTCHA returns HTTP 403 before password verification. Provider failures return
+HTTP 503. A successful login clears failures but keeps request quotas. See
+[the complete login contract](turnstile.md#conditional-login-api).
+
 ### 1.2 Register
 ```bash
 curl -X POST http://127.0.0.1:8002/auth/register \
@@ -53,8 +62,8 @@ curl -X POST http://127.0.0.1:8002/auth/register \
     "company_id": "<agency_uuid>",
     "email": "admin@example.com",
     "full_name": "Admin User",
-    "password": "Secret123",
-    "role": "admin"
+    "password": "Unique!Passw0rdXy",
+    "captcha_token": "<turnstile_token_for_register>"
   }'
 ```
 

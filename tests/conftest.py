@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from contextlib import asynccontextmanager
 import pytest
 from httpx import AsyncClient, ASGITransport
 from datetime import datetime, timezone
@@ -110,6 +111,42 @@ def isolated_auth_request_limits():
             app.dependency_overrides.pop(get_auth_rate_limiter, None)
         else:
             app.dependency_overrides[get_auth_rate_limiter] = previous
+
+
+@pytest.fixture(autouse=True)
+def isolated_login_failures():
+    """General API cases exercise login without sharing failure state.
+
+    Dedicated mini-app tests use the real SQL failure store and guard. Keep
+    the actual guard, verifier and credential lookup in unrelated API tests,
+    supplying only an explicit fresh failure window for each request here.
+    """
+    from fastapi import Depends
+    from app.database import AsyncSessionLocal
+    from app.core.login_protection import LoginProtection
+    from app.routers.auth import get_login_protection, get_turnstile_verifier
+
+    @asynccontextmanager
+    async def window(*_args, **_kwargs):
+        async with AsyncSessionLocal() as session:
+            yield SimpleNamespace(
+                count=0, session=session,
+                record_failure=AsyncMock(return_value=1), clear=AsyncMock(),
+            )
+
+    def protection(captcha=Depends(get_turnstile_verifier)):
+        return LoginProtection(SimpleNamespace(login_failure_window=window), settings.auth_counters, captcha)
+
+    absent = object()
+    previous = app.dependency_overrides.get(get_login_protection, absent)
+    app.dependency_overrides[get_login_protection] = protection
+    try:
+        yield
+    finally:
+        if previous is absent:
+            app.dependency_overrides.pop(get_login_protection, None)
+        else:
+            app.dependency_overrides[get_login_protection] = previous
 
 
 @pytest.fixture(autouse=True)

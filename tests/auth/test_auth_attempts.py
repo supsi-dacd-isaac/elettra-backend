@@ -135,6 +135,7 @@ def test_out_of_bounds_or_misspelled_policies_are_rejected(values):
 @pytest.mark.parametrize("values", [
     {"failure_window_seconds": 0}, {"cleanup_batch_size": 0}, {"cleanup_batch_size": 1001},
     {"storage_timeout_seconds": 0}, {"storage_timeout_seconds": "nan"},
+    {"login_failure_threshold": 0}, {"login_failure_threshold": 1001},
 ])
 def test_counter_settings_validate_retention_cleanup_and_deadlines(values):
     with pytest.raises(ValidationError):
@@ -150,6 +151,7 @@ def test_environment_overrides_reach_each_counter_policy(monkeypatch, tmp_path):
         "AUTH_REGISTER_IP_LIMIT": "12", "AUTH_REGISTER_ACCOUNT_LIMIT": "3",
         "AUTH_EMAIL_CHECK_PAIR_LIMIT": "9", "AUTH_COUNTER_FAILURE_WINDOW_SECONDS": "300",
         "AUTH_COUNTER_CLEANUP_BATCH_SIZE": "32", "AUTH_COUNTER_STORAGE_TIMEOUT_SECONDS": "2.5",
+        "AUTH_COUNTER_LOGIN_FAILURE_THRESHOLD": "4",
     }.items():
         monkeypatch.setenv(name, value)
     settings = get_settings().auth_counters
@@ -161,6 +163,7 @@ def test_environment_overrides_reach_each_counter_policy(monkeypatch, tmp_path):
     assert settings.failure_window_seconds == 300
     assert settings.cleanup_batch_size == 32
     assert settings.storage_timeout_seconds == 2.5
+    assert settings.login_failure_threshold == 4
 
 
 @pytest.mark.parametrize("value", ["", "0", "not-a-number"])

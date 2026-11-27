@@ -264,7 +264,7 @@ def get_settings() -> Settings:
             if env_key in os.environ:
                 policy_name = "registration" if kind == "register" else kind
                 _set_in_nested(cfg_dict, ["auth_counters", policy_name, field_name], os.environ[env_key])
-    for field_name in ("failure_window_seconds", "cleanup_batch_size", "storage_timeout_seconds"):
+    for field_name in ("failure_window_seconds", "login_failure_threshold", "cleanup_batch_size", "storage_timeout_seconds"):
         env_key = f"AUTH_COUNTER_{field_name.upper()}"
         if env_key in os.environ:
             _set_in_nested(cfg_dict, ["auth_counters", field_name], os.environ[env_key])

@@ -27,20 +27,28 @@ from app.core.auth import (
 )
 from app.core.config import get_settings
 from app.core.auth_attempts import AuthRequestLimiter, PostgresAuthAttemptStore
+from app.core.login_protection import LoginProtection
 from app.core.turnstile import TurnstileVerifier, TurnstileVerificationError
 
 router = APIRouter()
 settings = get_settings()
 
+
+def get_auth_attempt_store() -> PostgresAuthAttemptStore:
+    return PostgresAuthAttemptStore(AsyncSessionLocal, settings.secret_key)
+
+
 def get_auth_rate_limiter() -> AuthRequestLimiter:
-    return AuthRequestLimiter(
-        PostgresAuthAttemptStore(AsyncSessionLocal, settings.secret_key), settings.auth_counters,
-    )
+    return AuthRequestLimiter(get_auth_attempt_store(), settings.auth_counters)
 
 
 def get_turnstile_verifier() -> TurnstileVerifier:
     """Dependency seam for deterministic provider mocks; no test-mode bypass."""
     return TurnstileVerifier(settings.turnstile)
+
+
+def get_login_protection(captcha: TurnstileVerifier = Depends(get_turnstile_verifier)) -> LoginProtection:
+    return LoginProtection(get_auth_attempt_store(), settings.auth_counters, captcha)
 
 
 def _normalized_email(value: str) -> str:
@@ -116,18 +124,16 @@ async def register(
 async def login(
     user_credentials: UserLogin,
     request: Request,
-    db: AsyncSession = Depends(get_async_session),
     limits: AuthRequestLimiter = Depends(get_auth_rate_limiter),
+    protection: LoginProtection = Depends(get_login_protection),
 ):
-    """Authenticate user and return access token"""
+    """Authenticate after shared request limits and any required login CAPTCHA."""
     await limits.enforce("login", request, subject=user_credentials.email)
-    user = await authenticate_user(user_credentials.email, user_credentials.password, db)
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect email or password",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    token = user_credentials.captcha_token
+    user = await protection.authenticate(
+        user_credentials.email, token.get_secret_value() if token is not None else None,
+        authenticate=lambda session: authenticate_user(user_credentials.email, user_credentials.password, session),
+    )
     access_token_expires = timedelta(minutes=settings.access_token_expire_minutes)
     access_token = create_access_token(
         data={"sub": str(user.id)}, expires_delta=access_token_expires

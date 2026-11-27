@@ -56,9 +56,16 @@ deadline defaults to 5 seconds and includes lock contention.
 
 The same store provides `record_login_failure`, `count_login_failures`, and
 `clear_login_failures`, with a separate namespace and a default 600-second
-window. Clearing failures leaves request budgets intact. This commit prepares
-that state; login does not yet record these failures or require conditional
-CAPTCHA. That wiring belongs to the next step.
+window. Login now uses `login_failure_window` to hold the failure-row lock across
+the check, optional CAPTCHA, credential lookup, and outcome. By default the next
+attempt after three incorrect credentials requires CAPTCHA. Parallel attempts
+serialize per normalized email, across IPs and workers. Credential lookup uses
+the locked session's connection, avoiding pool starvation from taking a second
+connection while holding a counter lock. Incorrect credentials are committed
+before returning HTTP 401; a successful login clears failures before issuing a
+JWT. Clearing failures leaves request budgets intact. Provider errors and
+cancellation roll back without recording a password attempt. See the
+[login response contract](turnstile.md#conditional-login-api).
 
 ## Configuration
 
@@ -83,6 +90,7 @@ auth_counters:
     account_limit: 20
     pair_limit: 20
   failure_window_seconds: 600
+  login_failure_threshold: 3
   cleanup_batch_size: 64
   storage_timeout_seconds: 5
 ```
@@ -95,10 +103,11 @@ Exported environment variables override the file:
 | `AUTH_REGISTER_` | Same fields; maps to YAML `registration` |
 | `AUTH_EMAIL_CHECK_` | Same fields |
 | `AUTH_COUNTER_FAILURE_WINDOW_SECONDS` | Login failure retention |
+| `AUTH_COUNTER_LOGIN_FAILURE_THRESHOLD` | Credential failures before the next attempt requires CAPTCHA |
 | `AUTH_COUNTER_CLEANUP_BATCH_SIZE` | Maximum expired rows deleted per request |
 | `AUTH_COUNTER_STORAGE_TIMEOUT_SECONDS` | Total storage deadline |
 
-Limits and cleanup batches must be 1–1000; windows 1–86400 seconds; the storage
+Limits, the failure threshold, and cleanup batches must be 1–1000; windows 1–86400 seconds; the storage
 deadline must be positive and at most 30 seconds. Empty or invalid overrides fail
 validation rather than reverting to defaults.
 
@@ -136,8 +145,10 @@ or restart application containers. The image is not pulled automatically.
 The suite covers real SQL migration/idempotency, shared budgets, concurrent
 admission, IP/email rotation, sliding expiry, quota reduction, bounded cleanup,
 lock contention and cancellation, failure-state isolation, and route ordering
-when CAPTCHA or authentication fails. It also runs the dedicated offline
-Turnstile and registration regression tests.
+when CAPTCHA or authentication fails. It covers the third-error login hint,
+conditional verification, account normalization, failure expiry/reset, and
+parallel login attempts against independent guard/store instances. It also runs
+the dedicated offline Turnstile, registration, and login API regression tests.
 
 PostgreSQL tests can be run separately with `AUTH_COUNTER_TEST_DATABASE_URL`;
 the fixture accepts only loopback and the exact database name
@@ -146,6 +157,7 @@ Without the variable these SQL tests skip locally and fail in GitHub Actions.
 The release workflow prepares a separate disposable database so SQL tests are
 mandatory in CI.
 
-The general API suite explicitly overrides the rate-limit dependency to isolate
-unrelated tests. Dedicated route tests use the real limiter and SQL store; no
+The general API suite explicitly overrides the rate-limit dependency and supplies
+fresh failure windows to isolate unrelated tests; it retains the real login
+guard and verifier. Dedicated route tests use the real limiter and SQL store; no
 `ELETTRA_TESTING` bypass exists in production counter code.
