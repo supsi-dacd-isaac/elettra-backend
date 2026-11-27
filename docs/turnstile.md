@@ -1,14 +1,14 @@
-# Turnstile backend foundation
+# Turnstile registration protection
 
-This first implementation provides configuration validation and an asynchronous
-Siteverify client. Registration and login are **not connected yet**: the current
-public authentication routes retain their existing behavior. The next steps
-will require verification on registration and conditionally on login.
+Public registration now requires a token verified by the asynchronous Siteverify
+client. Login does not require CAPTCHA yet; conditional login protection is a
+later step. The frontend registration form will send tokens in the next frontend
+commit, so the old form cannot register accounts against this new endpoint.
 
-An absent `turnstile` section remains valid during this incremental integration.
-An explicitly configured section is validated when settings load, before the
-application starts. `TurnstileVerifier(None)` always refuses verification; missing
-configuration is never a successful CAPTCHA result.
+An absent `turnstile` section still allows the rest of the application to start,
+but registration returns HTTP 503. An explicitly configured section is validated
+when settings load, before the application starts. `TurnstileVerifier(None)`
+always refuses verification; missing configuration never opens registration.
 
 ## Local development
 
@@ -66,7 +66,45 @@ Set variables in the process/container environment, or use the YAML section;
 these overrides do not rely on loading shell variables from a dotenv file.
 Never place real secrets in source control or frontend runtime configuration.
 
-## Verification contract
+## Registration API
+
+`POST /auth/register` requires the existing account fields plus `captcha_token`:
+
+```json
+{
+  "company_id": "11111111-1111-4111-8111-111111111111",
+  "email": "new@example.com",
+  "full_name": "New user",
+  "password": "Unique!Passw0rdXy",
+  "captcha_token": "token-issued-by-the-widget"
+}
+```
+
+Schema validation runs first, followed by rate limiting, CAPTCHA verification
+with expected action `register`, the password-breach check, email lookup, hashing,
+and account creation. No password-breach request or database query/write occurs
+when the CAPTCHA fails. The token is write-only and excluded from model dumps,
+representation, persistence, and successful API responses.
+
+A missing token or invalid field type returns the existing HTTP 422 validation
+response. A rejected, empty, expired or already used token returns HTTP 403 with
+structured `detail`, for example:
+
+```json
+{
+  "detail": {
+    "code": "captcha_invalid",
+    "message": "Security verification is required. Please try again."
+  }
+}
+```
+
+Provider/configuration failures return HTTP 503 and code `captcha_unavailable`.
+The existing generic duplicate-email error and default `analyst` role remain in
+place after a successful verification. The authenticated admin user-creation
+endpoint is outside public registration and does not require this token.
+
+## Verification service
 
 ```python
 from app.core.turnstile import TurnstileVerifier, TurnstileVerificationError
@@ -75,7 +113,7 @@ verifier = TurnstileVerifier(settings.turnstile)
 await verifier.verify(token, action="register")
 ```
 
-The verifier returns only on success. Routes can translate
+The verifier returns only on success. The registration route translates
 `TurnstileVerificationError.code` into the application API response:
 
 | Code | Meaning |
@@ -99,24 +137,34 @@ can be added when routes and shared authentication state are integrated.
 
 ## Dedicated offline tests
 
-All HTTP calls use `httpx.MockTransport`. The tests cover configuration and
+Provider HTTP calls use `httpx.MockTransport`. The tests cover configuration and
 environment overrides, staging/production boundaries, both actions, dummy
 responses, invalid tokens, provider errors, malformed JSON, redirects, network
-failures, total deadlines, cancellation, and secret redaction.
+failures, total deadlines, cancellation, and secret redaction. Additional API
+tests mount the real registration router on an isolated FastAPI app and use a
+recording database fake to verify ordering and the absence of side effects.
 
-These specific tests do not import the application, connect to a database or
+These specific tests do not import the application entry point, connect to a database or
 require the staging stack. From the backend repository, run:
 
 ```bash
-PYTHONPATH=. taskset --cpu-list 0-7 .venv/bin/python -m pytest --noconftest -q \
-  tests/auth/test_turnstile.py tests/test_runtime_secrets.py
+ELETTRA_CONFIG_FILE=config/elettra-config.image.yaml PYTHONPATH=. \
+  taskset --cpu-list 0-7 .venv/bin/python -m pytest --noconftest -q \
+  tests/auth/test_turnstile.py tests/auth/test_registration_captcha.py \
+  tests/test_runtime_secrets.py
 ```
 
 The narrow `--noconftest` invocation avoids the integration suite's database
-fixtures for these two independent modules only. Do not use it to bypass the
-staging safety checks when running API/database tests. Choose up to eight allowed
+fixtures for these independent modules only. Do not use it to bypass the
+staging safety checks when running full-application/database tests. Choose up to eight allowed
 CPUs if the machine does not permit CPU IDs 0–7. The same tests are also collected
 by the normal complete backend suite in its prepared test environment.
+
+Existing API tests that register temporary users now send `CAPTCHA_TEST_TOKEN`
+from `test_support.captcha`. The normal test suite installs an explicit FastAPI
+dependency override that uses the real verifier with a simulated provider; it
+does not bypass verification in application code. The mock accepts only the
+official dummy token, so missing and invalid tokens remain rejected.
 
 ## Provider documentation
 

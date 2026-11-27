@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, UTC
 from fastapi.testclient import TestClient
 
 from app.core.config import get_cached_settings
+from test_support.captcha import CAPTCHA_TEST_TOKEN
 # Direct DB cleanup via asyncpg to avoid event-loop conflicts
 
 __report_module__ = "auth"  # used by report_collector for report filename
@@ -65,6 +66,7 @@ def _register_temp_user(client: TestClient, *, password: str = "Tmp!Passw0rdXy")
         "email": email,
         "full_name": "Temp User",
         "password": password,
+        "captcha_token": CAPTCHA_TEST_TOKEN,
     })
     # 200 = created, 400 = already exists (shouldn't happen with random email)
     assert r.status_code == 200, f"temp user register failed: status={r.status_code} body={r.text}"
@@ -149,7 +151,7 @@ def test_register_invalid_payloads(client, record):
         ("invalid_company", {"company_id": "not-a-uuid", "email": "x@example.com", "full_name": "X", "password": "p"}),
     ]
     for name, payload in cases:
-        r = client.post(f"{AUTH_BASE}/register", json=payload)
+        r = client.post(f"{AUTH_BASE}/register", json=payload | {"captcha_token": CAPTCHA_TEST_TOKEN})
         record(f"register_{name}", r.status_code == 422, f"status={r.status_code}")
 
 def test_expired_token(client, record):
@@ -246,6 +248,7 @@ def test_register_weak_password(client, record):
             "email": f"test{weak_password}@example.com",
             "full_name": "Test User",
             "password": weak_password,
+            "captcha_token": CAPTCHA_TEST_TOKEN,
         })
         record(f"register_weak_password_{weak_password[:10]}", r.status_code == 422, f"status={r.status_code}")
 
@@ -262,6 +265,7 @@ def test_register_strong_password(client, record):
             "email": temp_email,
             "full_name": "Test User",
             "password": "Str0ng!Passw@rdX",
+            "captcha_token": CAPTCHA_TEST_TOKEN,
         })
         record("register_strong_password", r.status_code == 200, f"status={r.status_code}")
     finally:

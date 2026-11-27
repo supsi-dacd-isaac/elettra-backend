@@ -92,6 +92,28 @@ from test_support.staging_targets import (  # noqa: E402
 settings = get_cached_settings()
 
 
+@pytest.fixture(autouse=True)
+def offline_registration_captcha():
+    """Temporary-user tests use a real verifier and a deterministic provider.
+
+    Missing and invalid tokens are still rejected. Tests of custom provider
+    outcomes can install their own dependency override after this fixture.
+    """
+    from app.routers.auth import get_turnstile_verifier
+    from test_support.captcha import offline_turnstile_verifier
+
+    absent = object()
+    previous = app.dependency_overrides.get(get_turnstile_verifier, absent)
+    app.dependency_overrides[get_turnstile_verifier] = offline_turnstile_verifier
+    try:
+        yield
+    finally:
+        if previous is absent:
+            app.dependency_overrides.pop(get_turnstile_verifier, None)
+        else:
+            app.dependency_overrides[get_turnstile_verifier] = previous
+
+
 def _database_target_is_safe_for_tests() -> bool:
     """Accept only local staging, or the workflow's ephemeral CI database."""
 

@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import get_cached_settings
+from test_support.captcha import CAPTCHA_TEST_TOKEN
 
 __report_module__ = "optimization_run_delete"
 
@@ -70,6 +71,7 @@ def _register_temp_user(client: TestClient) -> dict:
             "company_id": TEST_AGENCY_ID,
             "email": email,
             "full_name": "Optimization Delete Scope Test User",
+            "captcha_token": CAPTCHA_TEST_TOKEN,
             "password": password,
         },
     )

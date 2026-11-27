@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.engine import make_url
 
 from app.core.config import get_cached_settings
+from test_support.captcha import CAPTCHA_TEST_TOKEN
 
 
 AUTH = "/auth"
@@ -95,6 +96,7 @@ def _register_and_login(
             "company_id": agency_id,
             "email": email,
             "full_name": f"Isolation {label}",
+            "captcha_token": CAPTCHA_TEST_TOKEN,
             "password": PASSWORD,
         },
     )

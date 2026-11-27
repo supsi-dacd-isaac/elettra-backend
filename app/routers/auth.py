@@ -27,6 +27,7 @@ from app.core.auth import (
 )
 from app.core.config import get_settings
 from app.core.rate_limit import SlidingWindowRateLimiter
+from app.core.turnstile import TurnstileVerifier, TurnstileVerificationError
 
 router = APIRouter()
 settings = get_settings()
@@ -34,6 +35,11 @@ settings = get_settings()
 _login_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=60)
 _register_limiter = SlidingWindowRateLimiter(max_requests=5, window_seconds=3600)
 _email_check_limiter = SlidingWindowRateLimiter(max_requests=20, window_seconds=60)
+
+
+def get_turnstile_verifier() -> TurnstileVerifier:
+    """Dependency seam for deterministic provider mocks; no test-mode bypass."""
+    return TurnstileVerifier(settings.turnstile)
 
 
 def _normalized_email(value: str) -> str:
@@ -57,10 +63,25 @@ async def register(
     user_data: UserRegister,
     request: Request,
     db: AsyncSession = Depends(get_async_session),
+    captcha: TurnstileVerifier = Depends(get_turnstile_verifier),
 ):
-    """Register a new user"""
+    """Register only after a server-verified Turnstile challenge."""
     normalized_email = _normalized_email(str(user_data.email))
     _register_limiter.enforce(request, subject=normalized_email)
+    try:
+        await captcha.verify(user_data.captcha_token.get_secret_value(), action="register")
+    except TurnstileVerificationError as exc:
+        unavailable = exc.code == "captcha_unavailable"
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE if unavailable else status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": exc.code,
+                "message": (
+                    "Security verification is unavailable. Please try again."
+                    if unavailable else "Security verification is required. Please try again."
+                ),
+            },
+        ) from None
     try:
         await validate_password_breach(user_data.password)
     except ValueError as exc:

@@ -13,6 +13,7 @@ from app.core.rate_limit import SlidingWindowRateLimiter, _client_address
 from app.schemas.auth import UserRegister, validate_password_strength
 from app.schemas.database import UsersCreate, UsersUpdate
 from main import app
+from test_support.captcha import CAPTCHA_TEST_TOKEN
 
 
 def _route(method: str, path: str):
@@ -51,6 +52,7 @@ def test_repeated_password_characters_are_rejected() -> None:
                 "full_name": "New user",
                 "password": "Valid!Passw0rdXy",
                 "role": "admin",
+                "captcha_token": CAPTCHA_TEST_TOKEN,
             },
         ),
     ],
@@ -141,6 +143,7 @@ def test_registration_duplicate_check_is_case_insensitive(client, monkeypatch) -
             "email": os.environ["TEST_LOGIN_EMAIL"].upper(),
             "full_name": "Duplicate user",
             "password": "Unique!Passw0rdXy",
+            "captcha_token": CAPTCHA_TEST_TOKEN,
         },
     )
     assert response.status_code == 400

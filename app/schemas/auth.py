@@ -11,7 +11,7 @@ from functools import lru_cache
 import logging
 
 import httpx
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, field_validator
 from enum import Enum
 from password_strength import PasswordPolicy
 
@@ -167,6 +167,15 @@ class UserRegister(BaseModel):
     email: EmailStr
     full_name: str = Field(min_length=1, max_length=200)
     password: str = Field(..., min_length=1, description="Password must meet security requirements")
+    # Keep the token out of model dumps/repr and therefore out of persistence.
+    # The verifier enforces the length bound without echoing it in a 422 body.
+    captcha_token: SecretStr = Field(
+        ...,
+        exclude=True,
+        repr=False,
+        description="Turnstile token; verified before registration",
+        json_schema_extra={"maxLength": 2048},
+    )
     
     @field_validator('password')
     @classmethod
