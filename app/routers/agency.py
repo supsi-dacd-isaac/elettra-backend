@@ -119,7 +119,7 @@ async def read_users(
 ):
     result = await db.execute(
         select(Users)
-        .where(Users.company_id == current_user.company_id)
+        .where(Users.company_id == current_user.company_id, Users.role != "supervisor")
         .order_by(Users.email.asc(), Users.id.asc())
         .offset(skip)
         .limit(limit)
@@ -137,6 +137,7 @@ async def read_user(
         select(Users).where(
             Users.id == user_id,
             Users.company_id == current_user.company_id,
+            Users.role != "supervisor",
         )
     )
     user = result.scalar_one_or_none()
@@ -186,7 +187,10 @@ async def update_user(
         select(Users).where(
             Users.id == user_id,
             Users.company_id == current_user.company_id,
+            Users.role != "supervisor",
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     db_user = result.scalar_one_or_none()
     if db_user is None:

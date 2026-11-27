@@ -8,6 +8,13 @@ task_python="${task_root}/.venv/bin/python"
 task_cpus="$("$task_python" -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:8])))')"
 task_container="elettra-supervision-schema-tests-$$-${RANDOM}"
 task_image="${SUPERVISION_TEST_POSTGRES_IMAGE:-postgres:18-alpine}"
+task_tests=(tests/test_supervision_schema_pg.py tests/test_supervision_schema_runtime.py)
+case "${1:-}" in
+  '') ;;
+  --authorization) task_tests+=(tests/test_supervisor_authorization.py tests/test_supervisor_provisioning_pg.py tests/test_supervisor_cli.py tests/auth/test_role_authorization_contract.py) ;;
+  *) echo 'Usage: test_supervision_schema.sh [--authorization]' >&2; exit 1 ;;
+esac
+if [[ "$#" -gt 1 ]]; then echo 'Only one fixed test mode is accepted.' >&2; exit 1; fi
 case "$task_image" in
   postgres:16-alpine|postgres:18-alpine) ;;
   *) echo 'Use cached postgres:16-alpine or postgres:18-alpine for schema tests.' >&2; exit 1 ;;
@@ -43,4 +50,4 @@ export PYTHONPATH="$task_root"
 # --noconftest is restricted to these files: they guard their own disposable
 # DSN or fake all runtime dependencies and never load deployment configuration.
 taskset --cpu-list "$task_cpus" "$task_python" -m pytest --noconftest -q \
-  tests/test_supervision_schema_pg.py tests/test_supervision_schema_runtime.py
+  "${task_tests[@]}"

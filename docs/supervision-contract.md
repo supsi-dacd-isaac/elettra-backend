@@ -1,8 +1,9 @@
 # Supervision, sessions and activity audit contract
 
 Status: version-one implementation contract. Step 2 supplies the
-[database foundations](supervision-schema.md); supervision APIs, authorization,
-session-bound JWTs and activity recording are not yet implemented.
+[database foundations](supervision-schema.md); step 3 adds
+[authorization and operator tooling](supervisor-permissions.md). Supervision APIs,
+session-bound login issuance and general activity recording are not yet implemented.
 Date: 2026-11-27.
 Target branches: `codex/captcha-monitoring-supervisor` in backend and frontend.
 

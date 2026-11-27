@@ -226,6 +226,14 @@ async def delete_current_user(
 
     Note: This will fail with 409 if the user has related records due to FK constraints.
     """
+    # Serialize with operator promotion; a stale pre-promotion authentication
+    # result must not permit deleting a now-supervisor account.
+    current_user = (await db.execute(select(Users).where(Users.id == current_user.id)
+                                    .with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
+    if current_user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    if current_user.role == "supervisor":
+        raise HTTPException(status_code=403, detail={"code": "supervision_forbidden", "message": "Supervisor account deletion is operator-only."})
     try:
         await db.delete(current_user)
         await db.commit()

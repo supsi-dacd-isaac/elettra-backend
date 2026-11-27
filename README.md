@@ -156,6 +156,12 @@ for that contract. This backend revision requires it and a restricted applicatio
 database login before startup; owner/superuser runtime connections are rejected.
 The migration does not activate monitoring or change JWT/CAPTCHA behavior.
 
+[Supervisor authorization](docs/supervisor-permissions.md) now enforces an
+explicit read-only route allowlist and protects supervisor accounts from agency
+administration. Operator provisioning is transactional and audited, and requires
+the session-bound login activation implemented in the next step; global inspection
+APIs and monitoring are not yet available.
+
 ## Current HVAC policy
 
 New feasibility and yearly runs record the auxiliary-energy policy used for

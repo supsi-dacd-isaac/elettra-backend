@@ -4,17 +4,22 @@ Authentication and authorization utilities
 
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+from uuid import UUID
 import jwt
 from jwt import InvalidTokenError
 from passlib.context import CryptContext
-from fastapi import HTTPException, status, Depends
+from fastapi import HTTPException, status, Depends, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import get_settings
 from app.database import get_async_session
 from app.models import Users
+from app.core.session_validity import validate_session_binding
+from app.core.supervisor_permissions import enforce_supervisor_route
+from app.core.supervision_definitions import STORED_ROLES
 
 settings = get_settings()
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
@@ -58,6 +63,7 @@ async def authenticate_user(email: str, password: str, db: AsyncSession) -> Opti
     return user
 
 async def verify_jwt_token(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(security),
     db: AsyncSession = Depends(get_async_session)
 ) -> Users:
@@ -69,26 +75,37 @@ async def verify_jwt_token(
     )
     
     try:
-        payload = jwt.decode(credentials.credentials, settings.secret_key, algorithms=[settings.algorithm])
-        user_id: str = payload.get("sub")
-        if user_id is None:
-            raise credentials_exception
-    except InvalidTokenError:
+        payload = jwt.decode(credentials.credentials, settings.secret_key, algorithms=[settings.algorithm],
+                             options={"require": ["sub", "exp"]})
+        user_id = UUID(payload["sub"])
+    except (InvalidTokenError, ValueError, TypeError, AttributeError):
         raise credentials_exception
     
     # Get user from database
-    result = await db.execute(select(Users).where(Users.id == user_id))
-    user = result.scalar_one_or_none()
-    
-    if user is None:
-        raise credentials_exception
+    try:
+        result = await db.execute(select(Users).where(Users.id == user_id))
+        user = result.scalar_one_or_none()
+        if user is None or user.role not in STORED_ROLES:
+            raise credentials_exception
+        await validate_session_binding(db, user, payload)
+    except SQLAlchemyError:
+        raise HTTPException(status_code=503, detail="Authentication is temporarily unavailable.") from None
+    enforce_supervisor_route(user, request)
     
     return user
 
 def require_role(required_role: str):
-    """Decorator to require specific user role"""
+    """Explicit role sets; administrators never inherit global supervision."""
+    allowed = {
+        "admin": frozenset({"admin"}),
+        "analyst": frozenset({"analyst", "admin"}),
+        "viewer": frozenset({"viewer", "admin"}),
+        "supervisor": frozenset({"supervisor"}),
+    }
+    if required_role not in allowed:
+        raise ValueError("Unknown required role")
     def role_checker(current_user: Users = Depends(verify_jwt_token)):
-        if current_user.role != required_role and current_user.role != "admin":
+        if current_user.role not in allowed[required_role]:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Access denied. Required role: {required_role}"
@@ -99,6 +116,7 @@ def require_role(required_role: str):
 # Convenience dependencies for common roles
 require_admin = require_role("admin")
 require_analyst = require_role("analyst")
+require_supervisor = require_role("supervisor")
 
 def get_current_user(current_user: Users = Depends(verify_jwt_token)) -> Users:
     """Get current authenticated user"""

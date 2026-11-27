@@ -99,7 +99,7 @@ def _normalize(expression) -> str:
     return re.sub(r'[\s()"]', '', value)
 
 
-def schema_problems(catalog: dict) -> list[str]:
+def schema_problems(catalog: dict, *, runtime_writer: bool = True) -> list[str]:
     """Compare types, defaults, checks, indexes, guards and effective privileges."""
     problems = []
     dialect = postgresql.dialect()
@@ -148,7 +148,7 @@ def schema_problems(catalog: dict) -> list[str]:
         actual = triggers.get((table, name))
         if (not actual or actual['enabled'] not in {'O', 'A'} or actual['type'] != 19
             or actual['function'] != function or actual['schema'] != 'public'
-            or actual['definer'] or actual['arguments'] or actual['when'] or actual['columns'] or actual['owner_reachable']
+            or actual['definer'] or actual['arguments'] or actual['when'] or actual['columns'] or (runtime_writer and actual['owner_reachable'])
             or actual['config'] != ['search_path=pg_catalog']
             or re.sub(r'\s+', '', actual['body']) != re.sub(r'\s+', '', GUARD_FUNCTION_BODIES[function])):
             problems.append(f"trigger {name}")
@@ -156,6 +156,8 @@ def schema_problems(catalog: dict) -> list[str]:
     for name in ('elettra_audit_writer', 'elettra_audit_maintainer'):
         if name not in roles or roles[name]['unsafe']:
             problems.append(f"unprivileged group {name}")
+    if not runtime_writer:
+        return problems
     permissions = catalog.get('permissions') or {}
     for name in ('audit_read', 'audit_insert', 'sessions_read', 'sessions_insert', 'state_read'):
         if permissions.get(name) is not True:
@@ -171,12 +173,12 @@ def schema_problems(catalog: dict) -> list[str]:
     return problems
 
 
-async def validate_supervision_schema(session) -> None:
+async def _validate_supervision_schema(session, *, runtime_writer: bool) -> None:
     try:
         catalog = (await session.execute(_CATALOG, {'tables': TABLE_NAMES})).scalar_one()
         if isinstance(catalog, str):
             catalog = json.loads(catalog)
-        problems = schema_problems(catalog)
+        problems = schema_problems(catalog, runtime_writer=runtime_writer)
         if not problems:
             state = (await session.execute(text(
                 "SELECT schema_version FROM public.supervision_state WHERE id = true"
@@ -190,3 +192,13 @@ async def validate_supervision_schema(session) -> None:
             f"Supervision schema or runtime grants are missing or incomplete: {', '.join(problems)}. "
             f"Apply {MIGRATION} and configure a restricted runtime audit writer."
         )
+
+
+async def validate_supervision_schema(session) -> None:
+    """Application preflight always enforces restricted effective privileges."""
+    await _validate_supervision_schema(session, runtime_writer=True)
+
+
+async def validate_supervision_storage(session) -> None:
+    """Operator-only tooling validates storage without requiring writer grants."""
+    await _validate_supervision_schema(session, runtime_writer=False)

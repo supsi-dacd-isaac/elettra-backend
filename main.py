@@ -474,7 +474,7 @@ app = FastAPI(
         ### Authentication & User Management
         - JWT-based authentication system
         - User registration, login, and profile management
-        - Role-based access control (admin, analyst, user)
+        - Role-based access control (admin, analyst, viewer, read-only supervisor)
         - Agency-level user management
         
         ### GTFS Data Management
