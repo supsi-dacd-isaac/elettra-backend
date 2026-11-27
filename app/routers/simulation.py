@@ -644,6 +644,10 @@ async def create_optimization_run(
     current_user: Users = Depends(require_analyst),
 ):
     """Create and start an optimization run (background task)."""
+    return await _submit_optimization(background_tasks, request, db, current_user)
+
+
+async def _submit_optimization(background_tasks, request, db, current_user, *, basis_source_run_id=None):
     explicit_bus_model = None
     if request.bus_model_id is not None:
         explicit_bus_model = await get_owned_bus_model(
@@ -830,6 +834,10 @@ async def create_optimization_run(
         run.input_params = {**input_params, "paired_basis_role": "primary",
                             "basis_run_ids": basis_ids, "basis_method_version": METHOD_VERSION}
         comparison.input_params = {**comparison.input_params, "basis_run_ids": basis_ids}
+    if basis_source_run_id is not None:
+        from simulation.aggregate_consumption import METHOD_VERSION
+        run.input_params = {**run.input_params, 'basis_source_run_id': str(basis_source_run_id),
+                            'basis_method_version': METHOD_VERSION}
     await db.commit()
 
     from app.services.optimization import run_optimization_background
@@ -1056,11 +1064,9 @@ async def create_basis_comparison(
         })
     except ValidationError as exc:
         raise HTTPException(status_code=409, detail="Historical inputs cannot be reused; create a new evaluation with complete parameters") from exc
-    response = await create_optimization_run(background_tasks, request, db, current_user)
+    response = await _submit_optimization(background_tasks, request, db, current_user,
+                                          basis_source_run_id=source.id)
     created = await db.get(OptimizationRuns, response.optimization_run_id)
-    created.input_params = {**created.input_params, "basis_source_run_id": str(source.id),
-                            "basis_method_version": METHOD_VERSION}
-    await db.commit()
     return {"optimization_run_id": str(created.id), "status": created.status, "reused": False}
 
 

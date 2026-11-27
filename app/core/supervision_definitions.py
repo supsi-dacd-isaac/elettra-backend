@@ -27,6 +27,14 @@ WORK_CONTEXT_CHECK = (
 
 # Checked against the installed trigger functions, not just their names.
 GUARD_FUNCTION_BODIES = {
+    'guard_run_audit_operation': """
+BEGIN
+    IF NEW.audit_operation_id IS DISTINCT FROM OLD.audit_operation_id THEN
+        RAISE EXCEPTION 'Simulation audit operation is immutable, including legacy unknown context' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END;
+""",
     'reject_audit_event_update': """
 BEGIN
     RAISE EXCEPTION 'Audit events are immutable' USING ERRCODE = '23514';

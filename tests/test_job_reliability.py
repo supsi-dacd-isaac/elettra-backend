@@ -139,6 +139,7 @@ async def test_restart_recovery_closes_both_job_types() -> None:
         SimpleNamespace(status="running", completed_at=None, results={"phase": "solver"})
     ]
     db = SimpleNamespace(
+        info={},
         execute=AsyncMock(side_effect=[_Rows(predictions), _Rows(optimizations)]),
         commit=AsyncMock(),
     )
@@ -160,6 +161,7 @@ async def test_restart_recovery_closes_both_job_types() -> None:
 @pytest.mark.asyncio
 async def test_restart_recovery_does_not_commit_without_live_jobs() -> None:
     db = SimpleNamespace(
+        info={},
         execute=AsyncMock(side_effect=[_Rows([]), _Rows([])]),
         commit=AsyncMock(),
     )

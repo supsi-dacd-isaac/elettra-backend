@@ -148,12 +148,13 @@ reviewed revisions, complete frontend checks, backend scope, and runtime status.
 The [supervision and activity audit contract](docs/supervision-contract.md)
 defines the planned global read-only supervisor, session lifecycle, event
 register, retention and API boundaries for the combined CAPTCHA/supervision
-release. It is an implementation specification; supervision is not yet available
-in the runtime.
+release. Global inspection APIs and the dashboard are not yet available.
 
 [Migration 013](docs/supervision-schema.md) now supplies the database foundations
 for that contract. This backend revision requires it and a restricted application
 database login before startup; owner/superuser runtime connections are rejected.
+The [work activity implementation](docs/work-audit.md) additionally requires
+migration 014 for durable simulation-operation correlation and immutable guards.
 The migration does not activate monitoring or change JWT/CAPTCHA behavior.
 
 [Supervisor authorization](docs/supervisor-permissions.md) enforces an explicit
@@ -162,8 +163,9 @@ administration. [Session-bound authentication](docs/auth-sessions.md) now record
 logins/security events and revokes sessions on logout or credential/role changes.
 Configure a dedicated `AUDIT_HASH_KEY`/`AUDIT_HASH_KEY_VERSION` and perform the
 documented one-way operator activation before starting this revision. Operator
-provisioning is transactional and audited; global inspection APIs/UI and work
-activity tracking remain later steps.
+provisioning is transactional and audited. Work changes and simulation lifecycle
+events now commit with their business state, including background/restart paths;
+global inspection APIs/UI and retention cleanup remain later steps.
 
 ## Current HVAC policy
 

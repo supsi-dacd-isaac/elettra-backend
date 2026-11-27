@@ -867,7 +867,10 @@ async def run_optimization(
     run = await db.get(OptimizationRuns, optimization_run_id)
     if run is None:
         raise ValueError(f"Optimization run {optimization_run_id} not found")
+    if run.status in {'completed', 'failed'}:
+        return
 
+    db.info['audit_parent_run'] = run
     try:
         run.status = "running"
         # Persist the effective default in the existing JSON for reproducibility.
@@ -1107,7 +1110,7 @@ async def run_optimization(
         try:
             await db.rollback()
             run = await db.get(OptimizationRuns, optimization_run_id)
-            if run is not None:
+            if run is not None and run.status not in {'completed', 'failed'}:
                 run.status = "failed"
                 run.completed_at = datetime.now(timezone.utc)
                 run.results = _failed_run_results(

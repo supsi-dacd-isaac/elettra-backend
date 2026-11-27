@@ -626,6 +626,7 @@ class PredictionRuns(Base):
         PrimaryKeyConstraint('id', name='prediction_runs_pkey'),
         CheckConstraint(WORK_CONTEXT_CHECK, name='prediction_runs_agency_context_check'),
         Index('prediction_runs_agency_created_idx', 'agency_id_at_creation', text('created_at DESC'), text('id DESC')),
+        Index('prediction_runs_audit_operation_idx', 'audit_operation_id'),
         Index('prediction_runs_shift_id_idx', 'shift_id'),
         Index('prediction_runs_bus_model_id_idx', 'bus_model_id'),
         Index('prediction_runs_yearly_analysis_id_idx', 'yearly_analysis_id'),
@@ -653,6 +654,7 @@ class PredictionRuns(Base):
     agency_id_at_creation: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
     agency_name_at_creation: Mapped[Optional[str]] = mapped_column(String(500))
     started_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+    audit_operation_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
 
     user: Mapped['Users'] = relationship('Users', back_populates='prediction_runs')
     shift: Mapped['Shifts'] = relationship('Shifts', back_populates='prediction_runs')
@@ -694,6 +696,7 @@ class OptimizationRuns(Base):
         PrimaryKeyConstraint('id', name='optimization_runs_pkey'),
         CheckConstraint(WORK_CONTEXT_CHECK, name='optimization_runs_agency_context_check'),
         Index('optimization_runs_agency_created_idx', 'agency_id_at_creation', text('created_at DESC'), text('id DESC')),
+        Index('optimization_runs_audit_operation_idx', 'audit_operation_id'),
         Index('optimization_runs_user_id_idx', 'user_id'),
         Index('optimization_runs_bus_model_id_idx', 'bus_model_id'),
     )
@@ -713,6 +716,7 @@ class OptimizationRuns(Base):
     agency_id_at_creation: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
     agency_name_at_creation: Mapped[Optional[str]] = mapped_column(String(500))
     started_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+    audit_operation_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
 
     user: Mapped['Users'] = relationship('Users')
     bus_model: Mapped['BusesModels'] = relationship('BusesModels')

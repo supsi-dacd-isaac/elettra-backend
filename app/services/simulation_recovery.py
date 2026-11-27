@@ -21,12 +21,13 @@ async def reconcile_interrupted_simulation_jobs(db) -> tuple[int, int]:
     """
 
     now = datetime.now(timezone.utc)
+    db.info['simulation_failure_reason'] = 'api_restart'
     predictions = list(
         (
             await db.execute(
                 select(PredictionRuns).where(
                     PredictionRuns.status.in_(("pending", "running"))
-                )
+                ).with_for_update()
             )
         )
         .scalars()
@@ -37,7 +38,7 @@ async def reconcile_interrupted_simulation_jobs(db) -> tuple[int, int]:
             await db.execute(
                 select(OptimizationRuns).where(
                     OptimizationRuns.status.in_(("pending", "running"))
-                )
+                ).with_for_update()
             )
         )
         .scalars()

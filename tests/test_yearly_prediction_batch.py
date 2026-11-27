@@ -156,7 +156,7 @@ async def test_yearly_statistics_are_reused_and_failures_are_terminal(monkeypatc
              yearly_analysis_id=analysis, model_name='same', prediction_stack='vecto-g2',
              auxiliary_estimator_release='same') for _ in range(3)]
     by_id = {run.id: run for run in runs}
-    db = SimpleNamespace(get=AsyncMock(side_effect=lambda _model, id: by_id[id]),
+    db = SimpleNamespace(get=AsyncMock(side_effect=lambda _model, id, **kwargs: by_id[id]),
                          commit=AsyncMock(), rollback=AsyncMock())
     monkeypatch.setattr(service, 'load_shift_trip_statistics', AsyncMock(return_value=cases[0].trip_stats))
     monkeypatch.setattr(service, '_prepare_prediction', AsyncMock(side_effect=cases))

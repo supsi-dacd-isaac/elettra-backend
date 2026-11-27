@@ -6,6 +6,10 @@ It does not assign supervisors, activate monitoring, issue session-bound JWTs,
 record user activity, change CAPTCHA rules or expose supervision endpoints.
 Those behaviors belong to the later implementation steps.
 
+The current implementation also requires migration 014; see
+[work activity](work-audit.md) for its indexed immutable operation links and the
+producers implemented in step 5. Migration 013 itself remains unchanged.
+
 ## Stored structures
 
 | Structure | Purpose |

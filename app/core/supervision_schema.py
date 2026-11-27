@@ -1,4 +1,4 @@
-"""Read-only preflight for migration 013, including effective runtime grants."""
+"""Read-only preflight for migrations 013/014 and effective runtime grants."""
 
 import json
 import re
@@ -12,7 +12,7 @@ from app.models import AuditEvents, AuthSessions, SupervisionState, PredictionRu
 from app.core.supervision_definitions import GUARD_FUNCTION_BODIES
 
 
-MIGRATION = "db/migrations/013_supervision_schema.sql"
+MIGRATION = "db/migrations/013_supervision_schema.sql and 014_simulation_audit_operation.sql"
 NEW_TABLES = (SupervisionState.__table__, AuthSessions.__table__, AuditEvents.__table__)
 WORK_TABLES = (PredictionRuns.__table__, OptimizationRuns.__table__, YearlyAnalysis.__table__)
 TABLE_NAMES = [table.name for table in (*NEW_TABLES, *WORK_TABLES)] + ["users"]
@@ -108,7 +108,7 @@ def schema_problems(catalog: dict, *, runtime_writer: bool = True) -> list[str]:
     indexes = {(r['table'], r['name']): r for r in catalog.get('indexes') or []}
     for table in (*NEW_TABLES, *WORK_TABLES):
         expected_columns = table.columns if table in NEW_TABLES else [
-            c for c in table.columns if c.name in {'agency_id_at_creation', 'agency_name_at_creation', 'started_at'}
+            c for c in table.columns if c.name in {'agency_id_at_creation', 'agency_name_at_creation', 'started_at', 'audit_operation_id'}
         ]
         for column in expected_columns:
             actual = columns.get((table.name, column.name))
@@ -131,7 +131,9 @@ def schema_problems(catalog: dict, *, runtime_writer: bool = True) -> list[str]:
             elif kind != 'c' and actual['columns'] != [c.name for c in constraint.columns]:
                 problems.append(f"constraint keys {constraint.name}")
         for index in table.indexes:
-            if table in WORK_TABLES and index.name != table.name + '_agency_created_idx':
+            if table in WORK_TABLES and index.name not in {
+                table.name + '_agency_created_idx', table.name + '_audit_operation_idx',
+            }:
                 continue
             actual = indexes.get((table.name, index.name))
             if not actual or not actual['valid'] or _normalize(actual['definition']) != _normalize(CreateIndex(index).compile(dialect=dialect)):
@@ -144,7 +146,11 @@ def schema_problems(catalog: dict, *, runtime_writer: bool = True) -> list[str]:
         if row['kind'] == 'f' and row['table'] in {t.name for t in NEW_TABLES}:
             problems.append(f"unexpected history foreign key {row['name']}")
     triggers = {(r['table'], r['name']): r for r in catalog.get('triggers') or []}
-    for table, (name, function) in TRIGGERS.items():
+    required_triggers = [(table, *spec) for table, spec in TRIGGERS.items()] + [
+        (table, table + '_audit_operation_guard', 'guard_run_audit_operation')
+        for table in ('prediction_runs', 'optimization_runs')
+    ]
+    for table, name, function in required_triggers:
         actual = triggers.get((table, name))
         if (not actual or actual['enabled'] not in {'O', 'A'} or actual['type'] != 19
             or actual['function'] != function or actual['schema'] != 'public'

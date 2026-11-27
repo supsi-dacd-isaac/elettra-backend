@@ -114,6 +114,8 @@ async def verify_jwt_token(
         await audit.rejected(request, exc, endpoint=getattr(request.scope.get('route'), 'path', 'unknown'), user=actor)
         raise
     
+    from app.services.work_audit import bind_work_actor
+    await bind_work_actor(db, request, user)
     return user
 
 def require_role(required_role: str):

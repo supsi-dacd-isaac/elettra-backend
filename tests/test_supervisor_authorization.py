@@ -32,6 +32,7 @@ def authenticated_routes():
 
 class AuthOnlyDatabase:
     def __init__(self, role='supervisor', *, bound=True):
+        self.info = {}
         self.now = datetime.now(timezone.utc)
         self.user = Users(id=uuid4(), company_id=uuid4(), email='supervisor@example.com',
                           full_name='Supervisor', password_hash='never-return-this', role=role, created_at=self.now)
@@ -45,6 +46,10 @@ class AuthOnlyDatabase:
 
     async def rollback(self):
         pass
+
+    async def scalar(self, query):
+        assert 'gtfs_agencies.agency_name' in str(query)
+        return 'Verified agency'
 
     async def execute(self, query):
         sql = str(query)

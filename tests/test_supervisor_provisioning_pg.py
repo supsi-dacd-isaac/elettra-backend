@@ -115,6 +115,7 @@ async def test_real_http_admin_cannot_see_edit_reset_or_demote_supervisor(databa
     auth = await session_row(database, admin, agency)
     # Business-table privileges are deployment-specific, separate from audit grants.
     await c.execute(f'GRANT SELECT,UPDATE ON public.users TO {RUNTIME}')
+    await c.execute(f'GRANT SELECT ON public.gtfs_agencies TO {RUNTIME}')
     async def application_db():
         async with database.sessions() as session:
             yield session
@@ -139,7 +140,7 @@ async def test_promoted_and_demoted_account_cannot_reuse_old_tokens(database, mo
     agency, user = await seed_owner(c)
     await activate(database)
     old = await session_row(database, user, agency)
-    await c.execute(f'GRANT SELECT ON public.users TO {RUNTIME}')
+    await c.execute(f'GRANT SELECT ON public.users,public.gtfs_agencies TO {RUNTIME}')
     async def application_db():
         async with database.sessions() as session:
             yield session
@@ -174,6 +175,7 @@ async def test_promotion_serializes_with_admin_edit_and_prevents_stale_overwrite
     await activate(database)
     auth = await session_row(database, admin, agency)
     await c.execute(f'GRANT SELECT,UPDATE ON public.users TO {RUNTIME}')
+    await c.execute(f'GRANT SELECT ON public.gtfs_agencies TO {RUNTIME}')
     async def application_db():
         async with database.sessions() as session:
             yield session

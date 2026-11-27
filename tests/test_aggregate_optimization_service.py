@@ -33,6 +33,7 @@ async def test_service_uses_full_profile_at_selected_mass_once_per_reference(mon
     other.id = uuid4()
     other.input_params['consumption_basis'] = 'aggregate_q95' if basis == 'mean' else 'mean'
     class DB:
+        info = {}
         async def get(self, entity, key):
             if entity is OptimizationRuns: return run if key == run_id else other
             if entity is PredictionRuns: return next(p for p in predictions if p.id==key)
@@ -122,17 +123,19 @@ async def test_basis_creation_preserves_constraints_and_uses_normal_validation(m
         'charging_stations':[]})
     created=NS(id=created_id,input_params={},status='pending')
     async def comparison(*args): return source,None
-    async def create(tasks,request,db,user):
+    async def create(tasks,request,db,user,*,basis_source_run_id):
         assert request.mode==mode and request.consumption_basis=='aggregate_q95'
         assert request.min_soc==.2 and request.state_of_health==.8
         assert request.reference_prediction_run_ids=={sid:pid}
         created.input_params=request.model_dump(mode='json',exclude={'name'})
+        assert basis_source_run_id == source_id
+        created.input_params['basis_source_run_id'] = str(basis_source_run_id)
         return NS(optimization_run_id=created_id)
     class DB:
         async def get(self,entity,key): assert key==created_id; return created
-        async def commit(self): pass
+        async def commit(self): raise AssertionError('Basis metadata requires the submission transaction')
     monkeypatch.setattr(router,'_basis_comparison',comparison)
-    monkeypatch.setattr(router,'create_optimization_run',create)
+    monkeypatch.setattr(router,'_submit_optimization',create)
     result=await router.create_basis_comparison(source_id,'aggregate_q95',BackgroundTasks(),DB(),NS(id=uuid4()))
     assert result['reused'] is False
     assert created.input_params['basis_source_run_id']==str(source_id)

@@ -3,8 +3,9 @@
 Status: version-one implementation contract. Step 2 supplies the
 [database foundations](supervision-schema.md); step 3 adds
 [authorization and operator tooling](supervisor-permissions.md). Step 4 adds
-[session-bound login and account/security activity](auth-sessions.md). Supervision
-APIs/UI and work/simulation event producers are still pending.
+[session-bound login and account/security activity](auth-sessions.md). Step 5 adds
+[transactional work and simulation events](work-audit.md). Supervision APIs/UI
+and retention cleanup are still pending.
 Date: 2026-11-27.
 Target branches: `codex/captcha-monitoring-supervisor` in backend and frontend.
 

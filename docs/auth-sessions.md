@@ -1,8 +1,9 @@
 # Session-bound authentication and security activity (step 4)
 
 This implements the session/account portion of the
-[supervision contract](supervision-contract.md). Simulation/work events and global
-supervision APIs/UI remain later steps. Existing CAPTCHA actions, error codes,
+[supervision contract](supervision-contract.md). Step 5 now adds
+[work and simulation events](work-audit.md); global supervision APIs/UI remain
+later steps. Existing CAPTCHA actions, error codes,
 failure thresholds and request budgets are preserved.
 
 ## Login and token validity

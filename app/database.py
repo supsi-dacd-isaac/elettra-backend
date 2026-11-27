@@ -7,6 +7,7 @@ import os
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.pool import NullPool
 from app.core.config import get_cached_settings
+from app.services.work_audit import WorkAuditAsyncSession, WorkAuditSession
 
 
 # Initialize database connection
@@ -31,6 +32,8 @@ engine = create_async_engine(get_database_url(), **_engine_options)
 # Create async session factory
 AsyncSessionLocal = async_sessionmaker(
     engine,
+    class_=WorkAuditAsyncSession,
+    sync_session_class=WorkAuditSession,
     expire_on_commit=False
 )
 
