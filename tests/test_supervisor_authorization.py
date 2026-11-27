@@ -14,6 +14,13 @@ from app.core.supervisor_permissions import SUPERVISOR_ROUTES
 from app.database import get_async_session
 from app.models import Users
 from main import app
+from test_support.auth_lifecycle import fake_audit
+from app.services.security_audit import get_security_audit
+
+
+@pytest.fixture(autouse=True)
+def isolated_audit(monkeypatch):
+    monkeypatch.setitem(app.dependency_overrides, get_security_audit, fake_audit)
 
 
 def authenticated_routes():
@@ -36,6 +43,9 @@ class AuthOnlyDatabase:
         self.token = create_access_token(data)
         self.queries = []
 
+    async def rollback(self):
+        pass
+
     async def execute(self, query):
         sql = str(query)
         self.queries.append(sql)
@@ -45,6 +55,8 @@ class AuthOnlyDatabase:
             result = self.session
         elif 'FROM public.supervision_state' in sql:
             result = SimpleNamespace(schema_version=1, activated_at=None)
+        elif sql.startswith('UPDATE public.auth_sessions'):
+            return SimpleNamespace(rowcount=0)
         else:
             raise AssertionError(f'Business SQL ran before authorization: {sql}')
         return SimpleNamespace(scalar_one_or_none=lambda: result)
@@ -85,7 +97,7 @@ async def test_supervisor_cannot_enter_any_unreviewed_handler(monkeypatch, metho
                                         headers={'Authorization': f'Bearer {db.token}'})
     assert response.status_code == 403, (method, template, response.text)
     assert response.json()['detail']['code'] == 'supervision_forbidden'
-    assert len(db.queries) == 2
+    assert len(db.queries) == 3
 
 
 @pytest.mark.asyncio
@@ -99,6 +111,7 @@ async def test_unknown_future_authenticated_get_is_denied_before_handler():
     async def database():
         yield db
     future.dependency_overrides[get_async_session] = database
+    future.dependency_overrides[get_security_audit] = fake_audit
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=future), base_url='http://test') as client:
         response = await client.get('/future-private-preview', headers={'Authorization': f'Bearer {db.token}'})
     assert response.status_code == 403

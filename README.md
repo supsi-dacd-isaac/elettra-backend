@@ -156,11 +156,14 @@ for that contract. This backend revision requires it and a restricted applicatio
 database login before startup; owner/superuser runtime connections are rejected.
 The migration does not activate monitoring or change JWT/CAPTCHA behavior.
 
-[Supervisor authorization](docs/supervisor-permissions.md) now enforces an
-explicit read-only route allowlist and protects supervisor accounts from agency
-administration. Operator provisioning is transactional and audited, and requires
-the session-bound login activation implemented in the next step; global inspection
-APIs and monitoring are not yet available.
+[Supervisor authorization](docs/supervisor-permissions.md) enforces an explicit
+read-only route allowlist and protects supervisor accounts from agency
+administration. [Session-bound authentication](docs/auth-sessions.md) now records
+logins/security events and revokes sessions on logout or credential/role changes.
+Configure a dedicated `AUDIT_HASH_KEY`/`AUDIT_HASH_KEY_VERSION` and perform the
+documented one-way operator activation before starting this revision. Operator
+provisioning is transactional and audited; global inspection APIs/UI and work
+activity tracking remain later steps.
 
 ## Current HVAC policy
 

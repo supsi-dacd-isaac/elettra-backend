@@ -20,6 +20,7 @@ from app.core.auth_counter_config import AuthCounterSettings, RequestLimitPolicy
 from app.models import AuthAttemptCounters
 from app.core.login_protection import LoginProtection
 from test_support.captcha import CAPTCHA_TEST_TOKEN, offline_turnstile_verifier
+from test_support.auth_lifecycle import install_auth_fakes
 
 
 MIGRATION = Path(__file__).resolve().parents[2] / "db/migrations/012_auth_attempt_counters.sql"
@@ -310,6 +311,7 @@ async def test_request_budgets_commit_before_captcha_rejection(sessions):
     from test_support.captcha import offline_turnstile_verifier
     application = FastAPI()
     application.include_router(auth.router, prefix="/auth")
+    install_auth_fakes(application)
     policy = RequestLimitPolicy(window_seconds=3600, ip_limit=2, account_limit=2, pair_limit=2)
     limiter = AuthRequestLimiter(store(sessions), AuthCounterSettings(registration=policy))
     application.dependency_overrides[auth.get_auth_rate_limiter] = lambda: limiter
@@ -333,6 +335,7 @@ async def test_login_uses_shared_limits_before_checking_credentials(sessions, mo
     from app.routers import auth
     application = FastAPI()
     application.include_router(auth.router, prefix="/auth")
+    install_auth_fakes(application)
     policy = RequestLimitPolicy(ip_limit=2, account_limit=2, pair_limit=2)
     limiter = AuthRequestLimiter(store(sessions), AuthCounterSettings(login=policy))
     application.dependency_overrides[auth.get_auth_rate_limiter] = lambda: limiter
@@ -358,6 +361,7 @@ def protected_login(sessions, monkeypatch):
 
     application = FastAPI()
     application.include_router(auth.router, prefix="/auth")
+    install_auth_fakes(application)
     policy = RequestLimitPolicy(ip_limit=100, account_limit=100, pair_limit=100)
     settings = AuthCounterSettings(login=policy)
     verifier = offline_turnstile_verifier()
@@ -547,6 +551,7 @@ async def test_actual_login_dependencies_password_hash_query_and_jwt_on_disposab
         monkeypatch.setattr(auth, "settings", auth.settings.model_copy(update={"auth_counters": AuthCounterSettings()}))
         application = FastAPI()
         application.include_router(auth.router, prefix="/auth")
+        install_auth_fakes(application)
         application.dependency_overrides[auth.get_turnstile_verifier] = offline_turnstile_verifier
         context = SimpleNamespace(app=application)
         for index in range(3):

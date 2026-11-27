@@ -2,8 +2,9 @@
 
 Status: version-one implementation contract. Step 2 supplies the
 [database foundations](supervision-schema.md); step 3 adds
-[authorization and operator tooling](supervisor-permissions.md). Supervision APIs,
-session-bound login issuance and general activity recording are not yet implemented.
+[authorization and operator tooling](supervisor-permissions.md). Step 4 adds
+[session-bound login and account/security activity](auth-sessions.md). Supervision
+APIs/UI and work/simulation event producers are still pending.
 Date: 2026-11-27.
 Target branches: `codex/captcha-monitoring-supervisor` in backend and frontend.
 
@@ -32,8 +33,9 @@ Existing contracts remain authoritative for ordinary roles:
 - Ownership is direct for buses, bus models, depots and runs; blocks inherit it
   through their bus. Annual analyses use the existing owner marker and linked
   runs. See [ownership rules](../app/core/ownership.py).
-- Authentication currently issues JWTs with `sub` and `exp`; logout only asks
-  the client to discard its token. See [authentication](../app/core/auth.py).
+- Before this work, JWTs carried only `sub`/`exp` and logout only discarded the
+  client token. The [session lifecycle](auth-sessions.md) now binds tokens to
+  persisted sessions and implements revocation.
 - [Authentication counters](auth-attempt-counters.md) are temporary, pseudonymous
   request/failure windows, not a historical login register. Their quotas and
   [Turnstile response contracts](turnstile.md) continue to apply unchanged.

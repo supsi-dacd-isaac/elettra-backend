@@ -19,6 +19,12 @@ def invalid_session():
                          headers={'WWW-Authenticate': 'Bearer'})
 
 
+async def validate_session_auth_activation(db):
+    activated = (await db.execute(select(SupervisionState.activated_at).where(SupervisionState.id.is_(True)))).scalar_one()
+    if activated is None:
+        raise RuntimeError('Activate session authentication with scripts.activate_session_auth before serving this revision.')
+
+
 async def validate_session_binding(db, user, payload):
     sid = payload.get('sid')
     if sid is None:
@@ -44,3 +50,4 @@ async def validate_session_binding(db, user, payload):
     if (session is None or int(payload['iat']) < int(session.created_at.timestamp())
         or payload['exp'] > session.expires_at.timestamp()):
         raise invalid_session()
+    return session

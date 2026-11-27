@@ -12,6 +12,25 @@ from fastapi.testclient import TestClient
 
 from app.services.weather import sanitize_weather_values
 from app.services.hybrid_temperature import canonical_coordinates
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+
+@pytest.fixture
+def cached_hybrid_metadata(monkeypatch):
+    """Metadata-shape cases exercise a cached read, not live weather providers."""
+    from app.routers import simulation
+    series = SimpleNamespace(id=uuid4(), provider=simulation.HYBRID_PROVIDER,
+                             openmeteo_model=simulation.OPENMETEO_MODEL, processing_version='test-hybrid-v1',
+                             requested_latitude=46.004, requested_longitude=8.951,
+                             openmeteo_metadata=[], pvgis_months_selected=[])
+    monkeypatch.setattr(simulation, 'count_weather_records', AsyncMock(return_value=8760))
+    monkeypatch.setattr(simulation, 'get_active_temperature_series', AsyncMock(return_value=series))
+    provider = AsyncMock(side_effect=AssertionError('Cached metadata must not fetch live weather'))
+    monkeypatch.setattr(simulation, 'fetch_hybrid_temperature_series', provider)
+    yield
+    provider.assert_not_awaited()
 
 __report_module__ = "weather"
 
@@ -101,7 +120,7 @@ def test_pvgis_tmy_metadata_no_data(client, record):
         record("pvgis_tmy_metadata_no_data", False, str(e))
 
 
-def test_pvgis_tmy_metadata_default_is_false(client, record):
+def test_pvgis_tmy_metadata_default_is_false(client, record, cached_hybrid_metadata):
     """Without explicit download param, default is false → metadata response (no full data)"""
     token = get_auth_token(client)
     if not token:
@@ -122,7 +141,7 @@ def test_pvgis_tmy_metadata_default_is_false(client, record):
         record("pvgis_tmy_metadata_default_false", False, str(e))
 
 
-def test_pvgis_tmy_metadata_existing_data(client, record):
+def test_pvgis_tmy_metadata_existing_data(client, record, cached_hybrid_metadata):
     """download=false with coords that have TMY data → available_in_db=true"""
     token = get_auth_token(client)
     if not token:

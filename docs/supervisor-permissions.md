@@ -1,10 +1,11 @@
 # Supervisor authorization and operator provisioning (step 3)
 
-Step 3 implements the authorization part of the
+Step 3 implemented the authorization part of the
 [supervision contract](supervision-contract.md), on top of
-[migration 013](supervision-schema.md). It does not yet provide the global
-inspection APIs/UI, login-session issuance, presence tracking or general activity
-recording. No supervisor is provisioned by installation, startup or these tests.
+[migration 013](supervision-schema.md). Step 4 now adds
+[session issuance, revocation and account/security recording](auth-sessions.md).
+Global inspection APIs/UI and work event producers remain later steps. No
+supervisor is provisioned by installation, startup or these tests.
 
 ## Server-side boundary
 
@@ -28,7 +29,7 @@ Existing approved routes are:
 | GET | `/auth/me` | Read own profile |
 | PUT | `/auth/me` | Edit own name/email using the existing restricted schema |
 | PUT | `/auth/me/password` | Change own password with existing password verification |
-| POST | `/auth/logout` | Own authentication lifecycle; session-ending behavior follows in step 4 |
+| POST | `/auth/logout` | End the calling session (implemented in step 4) |
 | GET | `/api/v1/agency/agencies/{agency_id}` | Read an agency identity |
 | GET | `/api/v1/user/bus-manufacturers/` | Read shared manufacturer references |
 | GET | `/api/v1/user/bus-manufacturers/{manufacturer_id}/models` | Read shared model references |
@@ -61,15 +62,14 @@ therefore introduces the validity checks needed for operator revocation:
   live user, unexpired stored expiry, and no revocation. A token cannot extend
   the stored session lifetime or predate its creation (timestamps compare at
   JWT second precision). Session expiry uses database time.
-- A supervisor never accepts a legacy token without `sid`, even before feature
-  activation. Ordinary legacy tokens continue to work while
-  `supervision_state.activated_at` is null, preserving the existing login flow.
+- A supervisor never accepts a legacy token without `sid`. The step-3
+  transitional reader accepted ordinary legacy tokens before activation; the
+  current step-4 runtime requires activation before startup.
 - Once activated, all legacy tokens are rejected, including after demotion.
   Missing activation metadata or storage failures never authorize a request.
-- Login issuance and profile/password/logout session revocation are still step 4.
-  Do not manually set `activated_at` to bypass that prerequisite: the current
-  login endpoint still issues legacy tokens. The later coordinated deployment
-  must supply session-bound login before activation and provisioning.
+- Login issuance and profile/password/logout revocation are implemented in step
+  4. Use its coordinated deployment/activation procedure rather than manually
+  changing activation timestamps or serving old and new backend revisions together.
 
 This is a persisted transition boundary, not a request flag or a CAPTCHA bypass.
 It does not retrofit historical sessions, record logins or update last-seen time.

@@ -82,3 +82,17 @@ async def set_supervisor_role(session_factory, *, user_id: UUID, role: str, reas
                                     deduplication_key=f'operator-role:{operation_id}:{sid}'))
         await session.flush()
         return RoleChangeResult(user.id, previous_role, role, True, len(revoked), operation_id)
+
+
+async def activate_session_auth(session_factory):
+    """One-way deployment cutover, after all old backend workers are stopped."""
+    async with session_factory() as session, session.begin():
+        operator = (await session.execute(_OPERATOR)).one()
+        if not operator.allowed:
+            raise ProvisioningError('Activation requires the migration owner.')
+        await validate_supervision_storage(session)
+        state = (await session.execute(select(SupervisionState).with_for_update())).scalar_one()
+        if state.activated_at is None:
+            state.activated_at = await session.scalar(select(func.clock_timestamp()))
+            await session.flush()
+        return state.activated_at

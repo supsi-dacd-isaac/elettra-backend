@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi import Response
 from unittest.mock import AsyncMock
+from datetime import datetime, timezone
 import pytest
 from sqlalchemy.exc import OperationalError
 
@@ -48,6 +49,8 @@ class _ScalarResult:
 class _ReadySession:
     async def execute(self, statement, parameters=None):
         sql = str(statement)
+        if 'FROM public.supervision_state' in sql:
+            return _ScalarResult(row=(datetime.now(timezone.utc),))
         if "FROM public.auth_attempt_counters" in sql:
             return _ScalarResult()
         if parameters and parameters.get("table_name"):

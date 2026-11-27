@@ -15,7 +15,7 @@ class LoginProtection:
         self.settings = settings
         self.captcha = captcha
 
-    async def authenticate(self, email: str, token: str | None, *, authenticate):
+    async def authenticate(self, email: str, token: str | None, *, authenticate, finalize=None):
         """Return a user only after any required challenge and state commit.
 
         `authenticate(session)` performs the credential lookup using the same
@@ -55,6 +55,8 @@ class LoginProtection:
                     required_next = count >= self.settings.login_failure_threshold
                 else:
                     await failures.clear()
+                    if finalize is not None:
+                        finalized = await asyncio.wait_for(finalize(failures.session, user), self.settings.storage_timeout_seconds)
         except (SQLAlchemyError, asyncio.TimeoutError):
             raise HTTPException(
                 status_code=503, detail="Authentication is temporarily unavailable. Please try again.",
@@ -71,4 +73,4 @@ class LoginProtection:
                 },
                 headers={"WWW-Authenticate": "Bearer"},
             )
-        return user
+        return finalized if finalize is not None else user

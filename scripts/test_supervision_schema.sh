@@ -12,7 +12,8 @@ task_tests=(tests/test_supervision_schema_pg.py tests/test_supervision_schema_ru
 case "${1:-}" in
   '') ;;
   --authorization) task_tests+=(tests/test_supervisor_authorization.py tests/test_supervisor_provisioning_pg.py tests/test_supervisor_cli.py tests/auth/test_role_authorization_contract.py) ;;
-  *) echo 'Usage: test_supervision_schema.sh [--authorization]' >&2; exit 1 ;;
+  --sessions) task_tests+=(tests/test_supervisor_authorization.py tests/test_supervisor_provisioning_pg.py tests/test_supervisor_cli.py tests/auth/test_role_authorization_contract.py tests/test_auth_sessions_pg.py tests/test_security_audit.py) ;;
+  *) echo 'Usage: test_supervision_schema.sh [--authorization|--sessions]' >&2; exit 1 ;;
 esac
 if [[ "$#" -gt 1 ]]; then echo 'Only one fixed test mode is accepted.' >&2; exit 1; fi
 case "$task_image" in
@@ -32,7 +33,7 @@ docker run -d --rm --pull=never --name "$task_container" \
   -e POSTGRES_DB=elettra_supervision_tests "$task_image" >/dev/null
 task_ready=false
 for ((task_attempt=0; task_attempt<50; task_attempt++)); do
-  if docker exec "$task_container" pg_isready -U supervision_tests -d elettra_supervision_tests >/dev/null 2>&1; then
+  if docker exec "$task_container" pg_isready -h 127.0.0.1 -U supervision_tests -d elettra_supervision_tests >/dev/null 2>&1; then
     task_ready=true
     break
   fi
@@ -47,6 +48,8 @@ task_port="${task_binding##*:}"
 export SUPERVISION_TEST_DATABASE_URL="postgresql://supervision_tests:local-supervision-tests@127.0.0.1:${task_port}/elettra_supervision_tests"
 export ELETTRA_CONFIG_FILE="${task_root}/config/elettra-config.image.yaml"
 export PYTHONPATH="$task_root"
+export AUDIT_HASH_KEY="local-separate-audit-test-key-over-32-characters"
+export AUDIT_HASH_KEY_VERSION="local-test-v1"
 # --noconftest is restricted to these files: they guard their own disposable
 # DSN or fake all runtime dependencies and never load deployment configuration.
 taskset --cpu-list "$task_cpus" "$task_python" -m pytest --noconftest -q \

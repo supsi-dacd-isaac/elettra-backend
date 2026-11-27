@@ -33,3 +33,5 @@ INSERT INTO public.users (
     'admin'
 )
 ON CONFLICT (id) DO NOTHING;
+-- CI serves only this revision; record the explicit session-auth cutover.
+UPDATE public.supervision_state SET activated_at=clock_timestamp() WHERE activated_at IS NULL;

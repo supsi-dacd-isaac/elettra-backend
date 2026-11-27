@@ -27,3 +27,16 @@ def enforce_supervisor_route(user, request: Request) -> None:
             'code': 'supervision_forbidden',
             'message': 'This operation is not available to the read-only supervisor.',
         })
+
+
+def enforce_route_roles(user, request: Request):
+    """Audit role denials at the credential boundary, before route execution."""
+    def walk(dependency):
+        allowed = getattr(dependency.call, 'allowed_roles', None)
+        if allowed is not None and user.role not in allowed:
+            raise HTTPException(status_code=403, detail=f'Access denied. Required role: {dependency.call.required_role}')
+        for child in dependency.dependencies:
+            walk(child)
+    route = request.scope.get('route')
+    if hasattr(route, 'dependant'):
+        walk(route.dependant)

@@ -14,6 +14,7 @@ from pydantic import Field, ValidationError, model_validator, ConfigDict, AliasP
 
 from app.core.turnstile_config import TurnstileSettings
 from app.core.auth_counter_config import AuthCounterSettings
+from app.core.security_audit_config import SecurityAuditSettings
 
 import logging
 
@@ -54,13 +55,14 @@ class Settings(BaseSettings):
     secret_key: str = Field(..., validation_alias=AliasPath("auth", "secret_key"))
     algorithm: str = Field(..., validation_alias=AliasPath("auth", "algorithm"))
     access_token_expire_minutes: int = Field(
-        ..., validation_alias=AliasPath("auth", "access_token_expire_minutes")
+        ..., gt=0, validation_alias=AliasPath("auth", "access_token_expire_minutes")
     )
 
     # Optional until the public auth routes are connected in the next steps.
     # A verifier without configuration always refuses verification.
     turnstile: Optional[TurnstileSettings] = None
     auth_counters: AuthCounterSettings = Field(default_factory=AuthCounterSettings)
+    security_audit: Optional[SecurityAuditSettings] = None
 
     # ---- CORS ----
     allowed_origins: List[str] = Field(
@@ -129,6 +131,22 @@ class Settings(BaseSettings):
           - nested "cors": { "origins": "a,b,c" }
         and normalize to list[str].
         """
+        # Consume dotenv's flat audit keys rather than retaining a plaintext
+        # secret in model_extra (Settings otherwise accepts unknown fields).
+        overrides = {}
+        audit_fields = {f'audit_{name}': name for name in
+                        ('hash_key', 'hash_key_version', 'replica_id', 'storage_timeout_seconds')}
+        for key in list(values):
+            field = audit_fields.get(key.casefold())
+            if field:
+                raw = values.pop(key)
+                overrides[field] = os.environ.get(key.upper(), raw)
+        if overrides:
+            existing = values.get('security_audit') or {}
+            if isinstance(existing, SecurityAuditSettings):
+                existing = {**existing.model_dump(), 'hash_key': existing.hash_key}
+            values['security_audit'] = {**existing, **overrides}
+
         # Case 1: top-level flat value (rare, but allow it)
         raw_flat = values.get("allowed_origins")
         if isinstance(raw_flat, str):
@@ -257,6 +275,11 @@ def get_settings() -> Settings:
         if raw is not None:
             value = _as_csv_list(raw) if field_name == "allowed_hostnames" else raw
             _set_in_nested(cfg_dict, ["turnstile", field_name], value)
+
+    for field_name in ('hash_key', 'hash_key_version', 'replica_id', 'storage_timeout_seconds'):
+        env_key = f'AUDIT_{field_name.upper()}'
+        if env_key in os.environ:
+            _set_in_nested(cfg_dict, ['security_audit', field_name], os.environ[env_key])
 
     for kind in ("login", "register", "email_check"):
         for field_name in ("window_seconds", "ip_limit", "account_limit", "pair_limit"):

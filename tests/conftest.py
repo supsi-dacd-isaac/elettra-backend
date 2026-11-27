@@ -133,6 +133,7 @@ def isolated_login_failures():
                 count=0, session=session,
                 record_failure=AsyncMock(return_value=1), clear=AsyncMock(),
             )
+            await session.commit()
 
     def protection(captcha=Depends(get_turnstile_verifier)):
         return LoginProtection(SimpleNamespace(login_failure_window=window), settings.auth_counters, captcha)

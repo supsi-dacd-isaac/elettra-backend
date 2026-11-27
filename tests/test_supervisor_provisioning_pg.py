@@ -17,6 +17,13 @@ from app.models import Users
 from app.services.supervisor_provisioning import ProvisioningError, set_supervisor_role
 from main import app
 from test_supervision_schema_pg import database, seed_owner, RUNTIME
+from test_support.auth_lifecycle import fake_audit
+from app.services.security_audit import get_security_audit
+
+
+@pytest.fixture(autouse=True)
+def isolated_audit(monkeypatch):
+    monkeypatch.setitem(app.dependency_overrides, get_security_audit, fake_audit)
 
 
 async def activate(database):

@@ -112,7 +112,8 @@ class PostgresAuthAttemptStore:
             AuthAttemptCounters.key_hash.in_(expired),
         ))
 
-    async def consume_limits(self, limits: tuple[AttemptLimit, ...], *, cleanup_batch_size: int = 64) -> int:
+    async def consume_limits(self, limits: tuple[AttemptLimit, ...], *, cleanup_batch_size: int = 64,
+                             _rejected_dimension: list[str] | None = None) -> int:
         """Commit admitted attempts even if another dimension rejects the request.
 
         Every request locks IP, account, then pair, in a consistent order. A full
@@ -143,6 +144,8 @@ class PostgresAuthAttemptStore:
                     row.events = events
                     row.expires_at = max(events) + timedelta(seconds=item.window_seconds)
                     if retry_after:
+                        if _rejected_dimension is not None:
+                            _rejected_dimension.append(item.dimension)
                         break
                 await self._cleanup(session, cleanup_batch_size)
         return retry_after
@@ -239,15 +242,19 @@ class AuthRequestLimiter:
             AttemptLimit(kind, "account", account, policy.account_limit, policy.window_seconds),
             AttemptLimit(kind, "pair", json.dumps([address, account]), policy.pair_limit, policy.window_seconds),
         )
+        rejected_dimension = []
+        extra = {'_rejected_dimension': rejected_dimension} if isinstance(self.store, PostgresAuthAttemptStore) else {}
         try:
             retry_after = await asyncio.wait_for(self.store.consume_limits(
-                limits, cleanup_batch_size=self.settings.cleanup_batch_size,
+                limits, cleanup_batch_size=self.settings.cleanup_batch_size, **extra,
             ), timeout=self.settings.storage_timeout_seconds)
         except (SQLAlchemyError, asyncio.TimeoutError):
             raise HTTPException(status_code=503, detail="Authentication is temporarily unavailable. Please try again.") from None
         if type(retry_after) is not int or retry_after < 0:
             raise HTTPException(status_code=503, detail="Authentication is temporarily unavailable. Please try again.")
         if retry_after:
+            if rejected_dimension and hasattr(request, 'state'):
+                request.state.auth_rate_limit_dimension = rejected_dimension[0]
             raise HTTPException(status_code=429, detail="Too many requests. Please try again later.",
                                 headers={"Retry-After": str(retry_after)})
 
