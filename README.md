@@ -132,6 +132,8 @@ mounts the widget in response to that requirement. [Shared authentication counte
 document request quotas, migration 012, configuration, and disposable local SQL tests.
 The [Turnstile environment guide](docs/turnstile-rollout.md) adds the optional
 Compose overlay, repeatable live local check, and later deployment sequence.
+The [final local validation record](docs/turnstile-validation.md) records the
+reviewed revisions, complete frontend checks, backend scope, and runtime status.
 
 ## Current HVAC policy
 
