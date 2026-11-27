@@ -151,6 +151,11 @@ register, retention and API boundaries for the combined CAPTCHA/supervision
 release. It is an implementation specification; supervision is not yet available
 in the runtime.
 
+[Migration 013](docs/supervision-schema.md) now supplies the database foundations
+for that contract. This backend revision requires it and a restricted application
+database login before startup; owner/superuser runtime connections are rejected.
+The migration does not activate monitoring or change JWT/CAPTCHA behavior.
+
 ## Current HVAC policy
 
 New feasibility and yearly runs record the auxiliary-energy policy used for

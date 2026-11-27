@@ -1,0 +1,192 @@
+"""Read-only preflight for migration 013, including effective runtime grants."""
+
+import json
+import re
+
+from sqlalchemy import CheckConstraint, PrimaryKeyConstraint, UniqueConstraint, text
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.schema import CreateIndex
+
+from app.models import AuditEvents, AuthSessions, SupervisionState, PredictionRuns, OptimizationRuns, YearlyAnalysis, Users
+from app.core.supervision_definitions import GUARD_FUNCTION_BODIES
+
+
+MIGRATION = "db/migrations/013_supervision_schema.sql"
+NEW_TABLES = (SupervisionState.__table__, AuthSessions.__table__, AuditEvents.__table__)
+WORK_TABLES = (PredictionRuns.__table__, OptimizationRuns.__table__, YearlyAnalysis.__table__)
+TABLE_NAMES = [table.name for table in (*NEW_TABLES, *WORK_TABLES)] + ["users"]
+TRIGGERS = {
+    "audit_events": ("audit_events_immutable", "reject_audit_event_update"),
+    "auth_sessions": ("auth_sessions_guard", "guard_auth_session_update"),
+    "supervision_state": ("supervision_state_guard", "guard_supervision_state_update"),
+    **{table.name: (table.name + "_agency_context_guard", "guard_work_agency_context") for table in WORK_TABLES},
+}
+
+# One catalogue snapshot; no runtime DDL, writes, token inspection or dependence
+# on deployment role names. to_regclass keeps missing-table errors actionable.
+_CATALOG = text("""
+/* supervision_schema_probe */
+SELECT jsonb_build_object(
+  'columns', (SELECT jsonb_agg(jsonb_build_object(
+      'table', c.relname, 'name', a.attname,
+      'type', format_type(a.atttypid, a.atttypmod), 'nullable', NOT a.attnotnull,
+      'default', pg_get_expr(d.adbin, d.adrelid)))
+    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
+    LEFT JOIN pg_attrdef d ON d.adrelid=c.oid AND d.adnum=a.attnum
+    WHERE n.nspname='public' AND c.relname=ANY(:tables)),
+  'constraints', (SELECT jsonb_agg(jsonb_build_object(
+      'table', c.relname, 'name', k.conname, 'kind', k.contype,
+      'validated', k.convalidated, 'expression', pg_get_expr(k.conbin, k.conrelid),
+      'columns', (SELECT jsonb_agg(a.attname ORDER BY p.ordinality)
+          FROM unnest(k.conkey) WITH ORDINALITY p(attnum, ordinality)
+          JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=p.attnum)))
+    FROM pg_constraint k JOIN pg_class c ON c.oid=k.conrelid
+    JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='public' AND c.relname=ANY(:tables)),
+  'indexes', (SELECT jsonb_agg(jsonb_build_object(
+      'table', c.relname, 'name', ic.relname, 'valid', i.indisvalid AND i.indisready,
+      'definition', pg_get_indexdef(i.indexrelid)))
+    FROM pg_index i JOIN pg_class c ON c.oid=i.indrelid
+    JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_class ic ON ic.oid=i.indexrelid
+    WHERE n.nspname='public' AND c.relname=ANY(:tables)),
+  'triggers', (SELECT jsonb_agg(jsonb_build_object(
+      'table', c.relname, 'name', t.tgname, 'enabled', t.tgenabled,
+      'type', t.tgtype, 'function', p.proname, 'schema', pn.nspname,
+      'definer', p.prosecdef, 'arguments', t.tgnargs, 'when', t.tgqual IS NOT NULL,
+      'columns', t.tgattr::text, 'body', p.prosrc, 'config', p.proconfig,
+      'owner_reachable', pg_has_role(current_user, p.proowner, 'MEMBER') OR pg_has_role(session_user, p.proowner, 'MEMBER')))
+    FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+    JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_proc p ON p.oid=t.tgfoid
+    JOIN pg_namespace pn ON pn.oid=p.pronamespace
+    WHERE n.nspname='public' AND c.relname=ANY(:tables) AND NOT t.tgisinternal),
+  'roles', (SELECT jsonb_agg(jsonb_build_object('name', rolname,
+      'unsafe', rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls))
+    FROM pg_roles WHERE rolname IN ('elettra_audit_writer','elettra_audit_maintainer')),
+  'permissions', jsonb_build_object(
+    'unsafe_identity', (SELECT bool_or(rolsuper OR rolcreaterole OR rolbypassrls) FROM pg_roles WHERE rolname IN (current_user, session_user)),
+    'database_owner', (SELECT pg_has_role(current_user, datdba, 'MEMBER') OR pg_has_role(session_user, datdba, 'MEMBER')
+        FROM pg_database WHERE datname=current_database()),
+    'schema_owner', (SELECT pg_has_role(current_user, nspowner, 'MEMBER') OR pg_has_role(session_user, nspowner, 'MEMBER')
+        FROM pg_namespace WHERE nspname='public'),
+    'audit_owner', pg_has_role(current_user, (SELECT relowner FROM pg_class WHERE oid=to_regclass('public.audit_events')), 'MEMBER')
+        OR pg_has_role(session_user, (SELECT relowner FROM pg_class WHERE oid=to_regclass('public.audit_events')), 'MEMBER'),
+    'maintenance_member', pg_has_role(current_user, (SELECT oid FROM pg_roles WHERE rolname='elettra_audit_maintainer'), 'MEMBER')
+        OR pg_has_role(session_user, (SELECT oid FROM pg_roles WHERE rolname='elettra_audit_maintainer'), 'MEMBER'),
+    'audit_read', has_table_privilege(current_user, to_regclass('public.audit_events'), 'SELECT'),
+    'audit_insert', has_table_privilege(current_user, to_regclass('public.audit_events'), 'INSERT'),
+    'audit_mutate', has_table_privilege(current_user, to_regclass('public.audit_events'), 'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),
+    'audit_column_update', has_any_column_privilege(current_user, to_regclass('public.audit_events'), 'UPDATE'),
+    'sessions_read', has_table_privilege(current_user, to_regclass('public.auth_sessions'), 'SELECT'),
+    'sessions_insert', has_table_privilege(current_user, to_regclass('public.auth_sessions'), 'INSERT'),
+    'sessions_delete', has_table_privilege(current_user, to_regclass('public.auth_sessions'), 'DELETE,TRUNCATE,REFERENCES,TRIGGER'),
+    'session_updates', (SELECT jsonb_object_agg(a.attname, has_column_privilege(current_user, a.attrelid, a.attnum, 'UPDATE'))
+        FROM pg_attribute a WHERE a.attrelid=to_regclass('public.auth_sessions') AND a.attnum>0 AND NOT a.attisdropped),
+    'state_read', has_table_privilege(current_user, to_regclass('public.supervision_state'), 'SELECT'),
+    'state_mutate', has_table_privilege(current_user, to_regclass('public.supervision_state'), 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),
+    'state_column_update', has_any_column_privilege(current_user, to_regclass('public.supervision_state'), 'UPDATE'))
+)
+""")
+
+
+def _normalize(expression) -> str:
+    """Ignore PostgreSQL's harmless cast/parenthesis/schema formatting only."""
+    value = str(expression if expression is not None else "").lower()
+    value = re.sub(r"::(?:text|character varying|integer|boolean|jsonb)\b", "", value)
+    value = value.replace("public.", "").replace("using btree", "")
+    value = re.sub(r"\bif not exists\b", "", value)
+    return re.sub(r'[\s()"]', '', value)
+
+
+def schema_problems(catalog: dict) -> list[str]:
+    """Compare types, defaults, checks, indexes, guards and effective privileges."""
+    problems = []
+    dialect = postgresql.dialect()
+    columns = {(r['table'], r['name']): r for r in catalog.get('columns') or []}
+    constraints = {(r['table'], r['name']): r for r in catalog.get('constraints') or []}
+    indexes = {(r['table'], r['name']): r for r in catalog.get('indexes') or []}
+    for table in (*NEW_TABLES, *WORK_TABLES):
+        expected_columns = table.columns if table in NEW_TABLES else [
+            c for c in table.columns if c.name in {'agency_id_at_creation', 'agency_name_at_creation', 'started_at'}
+        ]
+        for column in expected_columns:
+            actual = columns.get((table.name, column.name))
+            expected_type = str(column.type.compile(dialect=dialect)).lower().replace('varchar', 'character varying')
+            if (not actual or _normalize(actual['type']) != _normalize(expected_type)
+                or actual['nullable'] != column.nullable
+                or _normalize(actual['default']) != _normalize(column.server_default.arg if column.server_default else None)):
+                problems.append(f"column {table.name}.{column.name}")
+        for constraint in table.constraints:
+            if table in WORK_TABLES and constraint.name != table.name + '_agency_context_check':
+                continue
+            if not isinstance(constraint, (CheckConstraint, PrimaryKeyConstraint, UniqueConstraint)):
+                continue
+            actual = constraints.get((table.name, constraint.name))
+            kind = 'c' if isinstance(constraint, CheckConstraint) else 'p' if isinstance(constraint, PrimaryKeyConstraint) else 'u'
+            if not actual or not actual['validated'] or actual['kind'] != kind:
+                problems.append(f"constraint {constraint.name}")
+            elif kind == 'c' and _normalize(actual['expression']) != _normalize(constraint.sqltext):
+                problems.append(f"constraint definition {constraint.name}")
+            elif kind != 'c' and actual['columns'] != [c.name for c in constraint.columns]:
+                problems.append(f"constraint keys {constraint.name}")
+        for index in table.indexes:
+            if table in WORK_TABLES and index.name != table.name + '_agency_created_idx':
+                continue
+            actual = indexes.get((table.name, index.name))
+            if not actual or not actual['valid'] or _normalize(actual['definition']) != _normalize(CreateIndex(index).compile(dialect=dialect)):
+                problems.append(f"index {index.name}")
+    role_check = next(c for c in Users.__table__.constraints if c.name == 'users_role_check')
+    actual_role = constraints.get(('users', 'users_role_check'))
+    if not actual_role or not actual_role['validated'] or _normalize(actual_role['expression']) != _normalize(role_check.sqltext):
+        problems.append('constraint users_role_check')
+    for row in catalog.get('constraints') or []:
+        if row['kind'] == 'f' and row['table'] in {t.name for t in NEW_TABLES}:
+            problems.append(f"unexpected history foreign key {row['name']}")
+    triggers = {(r['table'], r['name']): r for r in catalog.get('triggers') or []}
+    for table, (name, function) in TRIGGERS.items():
+        actual = triggers.get((table, name))
+        if (not actual or actual['enabled'] not in {'O', 'A'} or actual['type'] != 19
+            or actual['function'] != function or actual['schema'] != 'public'
+            or actual['definer'] or actual['arguments'] or actual['when'] or actual['columns'] or actual['owner_reachable']
+            or actual['config'] != ['search_path=pg_catalog']
+            or re.sub(r'\s+', '', actual['body']) != re.sub(r'\s+', '', GUARD_FUNCTION_BODIES[function])):
+            problems.append(f"trigger {name}")
+    roles = {r['name']: r for r in catalog.get('roles') or []}
+    for name in ('elettra_audit_writer', 'elettra_audit_maintainer'):
+        if name not in roles or roles[name]['unsafe']:
+            problems.append(f"unprivileged group {name}")
+    permissions = catalog.get('permissions') or {}
+    for name in ('audit_read', 'audit_insert', 'sessions_read', 'sessions_insert', 'state_read'):
+        if permissions.get(name) is not True:
+            problems.append(f"runtime missing {name}")
+    for name in ('unsafe_identity', 'database_owner', 'schema_owner', 'audit_owner', 'maintenance_member', 'audit_mutate', 'audit_column_update',
+                 'sessions_delete', 'state_mutate', 'state_column_update'):
+        if permissions.get(name) is not False:
+            problems.append(f"unsafe runtime {name}")
+    updates = permissions.get('session_updates') or {}
+    for column in AuthSessions.__table__.columns:
+        if updates.get(column.name) is not (column.name in {'last_seen_at', 'ended_at', 'end_reason'}):
+            problems.append(f"runtime session update {column.name}")
+    return problems
+
+
+async def validate_supervision_schema(session) -> None:
+    try:
+        catalog = (await session.execute(_CATALOG, {'tables': TABLE_NAMES})).scalar_one()
+        if isinstance(catalog, str):
+            catalog = json.loads(catalog)
+        problems = schema_problems(catalog)
+        if not problems:
+            state = (await session.execute(text(
+                "SELECT schema_version FROM public.supervision_state WHERE id = true"
+            ))).scalar_one_or_none()
+            if state != 1:
+                problems.append('supervision_state singleton')
+    except SQLAlchemyError:
+        raise RuntimeError(f"Supervision storage is unavailable. Apply {MIGRATION} and configure a restricted runtime audit writer.") from None
+    if problems:
+        raise RuntimeError(
+            f"Supervision schema or runtime grants are missing or incomplete: {', '.join(problems)}. "
+            f"Apply {MIGRATION} and configure a restricted runtime audit writer."
+        )

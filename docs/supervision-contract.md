@@ -1,14 +1,16 @@
 # Supervision, sessions and activity audit contract
 
-Status: implementation contract for step 1; runtime support is not implemented.
+Status: version-one implementation contract. Step 2 supplies the
+[database foundations](supervision-schema.md); supervision APIs, authorization,
+session-bound JWTs and activity recording are not yet implemented.
 Date: 2026-11-27.
 Target branches: `codex/captcha-monitoring-supervisor` in backend and frontend.
 
 This document defines the first version of ELETTRA supervision. Subsequent
 commits implement it together with the existing CAPTCHA work, for a later
-coordinated release. This documentation commit introduces no migration, endpoint,
-account, configuration change or deployment. Paths below are planned APIs unless
-explicitly identified as existing.
+coordinated release. Step 1 introduced documentation only. Step 2 prepares the
+schema and startup checks without activating monitoring or provisioning accounts.
+Paths below are planned APIs unless explicitly identified as existing.
 
 ## 1. Scope and existing boundaries
 

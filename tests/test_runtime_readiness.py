@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import Response
+from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy.exc import OperationalError
 
@@ -21,6 +22,9 @@ def _use_real_runtime_probes(monkeypatch):
     monkeypatch.setattr(main, "probe_elevation_profiles_store", _REAL_PROFILE_STORE_PROBE)
     monkeypatch.setattr(main, "validate_elevation_jobs_schema", _REAL_SCHEMA_PROBE)
     monkeypatch.setattr(main, "validate_auth_attempts_schema", _REAL_AUTH_SCHEMA_PROBE)
+    # Migration 013 has its own real-PG storage/grants and lifespan tests.
+    # This module's fake catalogue represents the pre-existing readiness probes.
+    monkeypatch.setattr(main, "validate_supervision_schema", AsyncMock(return_value=None))
 
 
 class _ScalarResult:

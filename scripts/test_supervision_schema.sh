@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Fixed, isolated test paths only; never connect to an application deployment.
+set -euo pipefail
+
+task_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$task_root"
+task_python="${task_root}/.venv/bin/python"
+task_cpus="$("$task_python" -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:8])))')"
+task_container="elettra-supervision-schema-tests-$$-${RANDOM}"
+task_image="${SUPERVISION_TEST_POSTGRES_IMAGE:-postgres:18-alpine}"
+case "$task_image" in
+  postgres:16-alpine|postgres:18-alpine) ;;
+  *) echo 'Use cached postgres:16-alpine or postgres:18-alpine for schema tests.' >&2; exit 1 ;;
+esac
+cleanup() { docker rm -f "$task_container" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+docker run -d --rm --pull=never --name "$task_container" \
+  --cpuset-cpus="$task_cpus" \
+  --tmpfs /var/lib/postgresql:rw,nosuid,nodev,size=256m \
+  -p 127.0.0.1::5432 \
+  -e POSTGRES_USER=supervision_tests -e POSTGRES_PASSWORD=local-supervision-tests \
+  -e POSTGRES_DB=elettra_supervision_tests "$task_image" >/dev/null
+task_ready=false
+for ((task_attempt=0; task_attempt<50; task_attempt++)); do
+  if docker exec "$task_container" pg_isready -U supervision_tests -d elettra_supervision_tests >/dev/null 2>&1; then
+    task_ready=true
+    break
+  fi
+  sleep 0.2
+done
+if [[ "$task_ready" != true ]]; then
+  echo 'Disposable supervision database did not become ready.' >&2
+  exit 1
+fi
+task_binding="$(docker port "$task_container" 5432/tcp)"
+task_port="${task_binding##*:}"
+export SUPERVISION_TEST_DATABASE_URL="postgresql://supervision_tests:local-supervision-tests@127.0.0.1:${task_port}/elettra_supervision_tests"
+export ELETTRA_CONFIG_FILE="${task_root}/config/elettra-config.image.yaml"
+export PYTHONPATH="$task_root"
+# --noconftest is restricted to these files: they guard their own disposable
+# DSN or fake all runtime dependencies and never load deployment configuration.
+taskset --cpu-list "$task_cpus" "$task_python" -m pytest --noconftest -q \
+  tests/test_supervision_schema_pg.py tests/test_supervision_schema_runtime.py
