@@ -2,8 +2,8 @@
 
 Public registration now requires a token verified by the asynchronous Siteverify
 client. Login requires a token after repeated incorrect credentials. The frontend
-registration form obtains a token from the reusable widget; displaying the
-conditional login widget is the next frontend step.
+registration form obtains a token from the reusable widget. The login form
+mounts that widget only when the backend requires verification.
 
 An absent `turnstile` section still allows the rest of the application to start,
 but registration returns HTTP 503. An explicitly configured section is validated
@@ -154,8 +154,10 @@ deadlines and the provider's own timeout bound these phases independently;
 cancellation rolls back and releases the lock. Database failures return generic
 HTTP 503, without an in-memory fallback.
 
-The existing frontend can perform clean logins, but cannot yet submit a challenge
-after this gate activates. Complete the next frontend step before deployment.
+The frontend preserves the boolean hint and error code, displays the login
+widget when required, and sends a fresh token on the next verified attempt. It
+does not count failures itself or retry login automatically. Coordinate frontend,
+backend, and migration 012 when preparing a deployment.
 
 ## Verification service
 
