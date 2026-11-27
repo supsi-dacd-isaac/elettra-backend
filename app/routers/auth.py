@@ -5,7 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from datetime import timedelta
 
-from app.database import get_async_session
+from app.database import AsyncSessionLocal, get_async_session
 from app.schemas.auth import (
     UserLogin,
     Token,
@@ -26,15 +26,16 @@ from app.core.auth import (
     verify_password
 )
 from app.core.config import get_settings
-from app.core.rate_limit import SlidingWindowRateLimiter
+from app.core.auth_attempts import AuthRequestLimiter, PostgresAuthAttemptStore
 from app.core.turnstile import TurnstileVerifier, TurnstileVerificationError
 
 router = APIRouter()
 settings = get_settings()
 
-_login_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=60)
-_register_limiter = SlidingWindowRateLimiter(max_requests=5, window_seconds=3600)
-_email_check_limiter = SlidingWindowRateLimiter(max_requests=20, window_seconds=60)
+def get_auth_rate_limiter() -> AuthRequestLimiter:
+    return AuthRequestLimiter(
+        PostgresAuthAttemptStore(AsyncSessionLocal, settings.secret_key), settings.auth_counters,
+    )
 
 
 def get_turnstile_verifier() -> TurnstileVerifier:
@@ -53,9 +54,11 @@ async def _email_exists(db: AsyncSession, email: str, *, exclude_user_id=None) -
     return await db.scalar(query.limit(1)) is not None
 
 @router.get("/check-email/{email}")
-async def check_email_availability(email: str, request: Request):
+async def check_email_availability(
+    email: str, request: Request, limits: AuthRequestLimiter = Depends(get_auth_rate_limiter),
+):
     """Accept an availability probe without disclosing account existence."""
-    _email_check_limiter.enforce(request, subject=email)
+    await limits.enforce("email_check", request, subject=email)
     return {"status": "accepted"}
 
 @router.post("/register", response_model=UsersRead)
@@ -64,10 +67,11 @@ async def register(
     request: Request,
     db: AsyncSession = Depends(get_async_session),
     captcha: TurnstileVerifier = Depends(get_turnstile_verifier),
+    limits: AuthRequestLimiter = Depends(get_auth_rate_limiter),
 ):
     """Register only after a server-verified Turnstile challenge."""
     normalized_email = _normalized_email(str(user_data.email))
-    _register_limiter.enforce(request, subject=normalized_email)
+    await limits.enforce("register", request, subject=normalized_email)
     try:
         await captcha.verify(user_data.captcha_token.get_secret_value(), action="register")
     except TurnstileVerificationError as exc:
@@ -113,9 +117,10 @@ async def login(
     user_credentials: UserLogin,
     request: Request,
     db: AsyncSession = Depends(get_async_session),
+    limits: AuthRequestLimiter = Depends(get_auth_rate_limiter),
 ):
     """Authenticate user and return access token"""
-    _login_limiter.enforce(request, subject=user_credentials.email)
+    await limits.enforce("login", request, subject=user_credentials.email)
     user = await authenticate_user(user_credentials.email, user_credentials.password, db)
     if not user:
         raise HTTPException(

@@ -4,7 +4,7 @@ import decimal
 import uuid
 
 from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Double, Enum, ForeignKeyConstraint, Index, Integer, Numeric, PrimaryKeyConstraint, REAL, String, Text, UniqueConstraint, Uuid, VARCHAR, text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 class Base(DeclarativeBase):
@@ -204,6 +204,22 @@ class GtfsRoutes(Base):
     agency: Mapped['GtfsAgencies'] = relationship('GtfsAgencies', back_populates='gtfs_routes')
     gtfs_trips: Mapped[list['GtfsTrips']] = relationship('GtfsTrips', back_populates='route')
     variants: Mapped[list['Variants']] = relationship('Variants', back_populates='route')
+
+
+class AuthAttemptCounters(Base):
+    __tablename__ = 'auth_attempt_counters'
+    __table_args__ = (
+        CheckConstraint("key_hash ~ '^[0-9a-f]{64}$'", name='auth_attempt_counters_key_hash_check'),
+        CheckConstraint('cardinality(events) <= 1000', name='auth_attempt_counters_events_check'),
+        Index('auth_attempt_counters_expires_at_idx', 'expires_at'),
+        {'schema': 'public'},
+    )
+
+    key_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    events: Mapped[list[datetime.datetime]] = mapped_column(
+        ARRAY(DateTime(timezone=True)), nullable=False, server_default=text("'{}'::timestamptz[]"),
+    )
+    expires_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class Users(Base):

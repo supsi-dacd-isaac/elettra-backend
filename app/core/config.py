@@ -13,6 +13,7 @@ from pydantic_settings import BaseSettings
 from pydantic import Field, ValidationError, model_validator, ConfigDict, AliasPath
 
 from app.core.turnstile_config import TurnstileSettings
+from app.core.auth_counter_config import AuthCounterSettings
 
 import logging
 
@@ -59,6 +60,7 @@ class Settings(BaseSettings):
     # Optional until the public auth routes are connected in the next steps.
     # A verifier without configuration always refuses verification.
     turnstile: Optional[TurnstileSettings] = None
+    auth_counters: AuthCounterSettings = Field(default_factory=AuthCounterSettings)
 
     # ---- CORS ----
     allowed_origins: List[str] = Field(
@@ -255,6 +257,17 @@ def get_settings() -> Settings:
         if raw is not None:
             value = _as_csv_list(raw) if field_name == "allowed_hostnames" else raw
             _set_in_nested(cfg_dict, ["turnstile", field_name], value)
+
+    for kind in ("login", "register", "email_check"):
+        for field_name in ("window_seconds", "ip_limit", "account_limit", "pair_limit"):
+            env_key = f"AUTH_{kind.upper()}_{field_name.upper()}"
+            if env_key in os.environ:
+                policy_name = "registration" if kind == "register" else kind
+                _set_in_nested(cfg_dict, ["auth_counters", policy_name, field_name], os.environ[env_key])
+    for field_name in ("failure_window_seconds", "cleanup_batch_size", "storage_timeout_seconds"):
+        env_key = f"AUTH_COUNTER_{field_name.upper()}"
+        if env_key in os.environ:
+            _set_in_nested(cfg_dict, ["auth_counters", field_name], os.environ[env_key])
 
     try:
         return Settings(**cfg_dict)

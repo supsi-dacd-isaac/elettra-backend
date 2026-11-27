@@ -2,8 +2,8 @@
 
 Public registration now requires a token verified by the asynchronous Siteverify
 client. Login does not require CAPTCHA yet; conditional login protection is a
-later step. The frontend registration form will send tokens in the next frontend
-commit, so the old form cannot register accounts against this new endpoint.
+later step. The frontend registration form obtains a token from the reusable
+widget and sends it to this endpoint.
 
 An absent `turnstile` section still allows the rest of the application to start,
 but registration returns HTTP 503. An explicitly configured section is validated
@@ -82,8 +82,9 @@ Never place real secrets in source control or frontend runtime configuration.
 
 Schema validation runs first, followed by rate limiting, CAPTCHA verification
 with expected action `register`, the password-breach check, email lookup, hashing,
-and account creation. No password-breach request or database query/write occurs
-when the CAPTCHA fails. The token is write-only and excluded from model dumps,
+and account creation. The [shared request counters](auth-attempt-counters.md)
+commit before verification, including when CAPTCHA fails. No password-breach
+request or user-account query/write occurs when the CAPTCHA fails. The token is write-only and excluded from model dumps,
 representation, persistence, and successful API responses.
 
 A missing token or invalid field type returns the existing HTTP 422 validation

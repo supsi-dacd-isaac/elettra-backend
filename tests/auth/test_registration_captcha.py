@@ -6,6 +6,7 @@ requests are needed. The same tests also run in the normal prepared API suite.
 
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 from fastapi import FastAPI
@@ -15,7 +16,6 @@ import pytest
 from app.database import get_async_session
 from app.routers import auth
 from app.schemas.auth import UserRegister
-from app.core.rate_limit import SlidingWindowRateLimiter
 from app.core.turnstile import TurnstileVerifier
 from app.core.turnstile_config import TurnstileSettings
 from test_support.captcha import CAPTCHA_TEST_SECRET, CAPTCHA_TEST_TOKEN, offline_turnstile_verifier
@@ -63,7 +63,10 @@ def registration(monkeypatch):
 
     monkeypatch.setattr(auth, "validate_password_breach", password_breach)
     monkeypatch.setattr(auth, "get_password_hash", password_hash)
-    monkeypatch.setattr(auth._register_limiter, "enforce", lambda *_args, **_kwargs: events.append("limit"))
+    async def enforce(*_args, **_kwargs):
+        events.append("limit")
+
+    application.dependency_overrides[auth.get_auth_rate_limiter] = lambda: SimpleNamespace(enforce=enforce)
     application.dependency_overrides[get_async_session] = session
     application.dependency_overrides[auth.get_turnstile_verifier] = offline_turnstile_verifier
     payload = {
@@ -229,9 +232,12 @@ async def test_real_modes_accept_only_register_action_for_the_allowed_host(regis
 
 
 @pytest.mark.asyncio
-async def test_rate_limit_runs_before_captcha_and_counts_rejected_tokens(registration, monkeypatch):
-    monkeypatch.delenv("ELETTRA_TESTING", raising=False)
-    monkeypatch.setattr(auth, "_register_limiter", SlidingWindowRateLimiter(max_requests=1, window_seconds=60))
+async def test_rate_limit_rejection_runs_before_captcha(registration):
+    from fastapi import HTTPException
+    limiter = SimpleNamespace(enforce=AsyncMock(side_effect=[
+        None, HTTPException(status_code=429, detail="Too many requests", headers={"Retry-After": "60"}),
+    ]))
+    registration.app.dependency_overrides[auth.get_auth_rate_limiter] = lambda: limiter
     provider(registration, {"success": False, "error-codes": ["invalid-input-response"]})
     first = await post(registration)
     second = await post(registration)

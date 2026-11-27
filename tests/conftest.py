@@ -1,6 +1,8 @@
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 import pytest
 from httpx import AsyncClient, ASGITransport
 from datetime import datetime, timezone
@@ -93,6 +95,24 @@ settings = get_cached_settings()
 
 
 @pytest.fixture(autouse=True)
+def isolated_auth_request_limits():
+    """Unrelated API cases do not share persistent authentication budgets."""
+    from app.routers.auth import get_auth_rate_limiter
+
+    absent = object()
+    previous = app.dependency_overrides.get(get_auth_rate_limiter, absent)
+    limiter = SimpleNamespace(enforce=AsyncMock(return_value=None))
+    app.dependency_overrides[get_auth_rate_limiter] = lambda: limiter
+    try:
+        yield
+    finally:
+        if previous is absent:
+            app.dependency_overrides.pop(get_auth_rate_limiter, None)
+        else:
+            app.dependency_overrides[get_auth_rate_limiter] = previous
+
+
+@pytest.fixture(autouse=True)
 def offline_registration_captcha():
     """Temporary-user tests use a real verifier and a deterministic provider.
 
@@ -176,14 +196,17 @@ def client():
 
     original_profile_probe = main_module.probe_elevation_profiles_store
     original_schema_probe = main_module.validate_elevation_jobs_schema
+    original_auth_schema_probe = main_module.validate_auth_attempts_schema
     main_module.probe_elevation_profiles_store = test_profile_store_ready
     main_module.validate_elevation_jobs_schema = test_queue_schema_ready
+    main_module.validate_auth_attempts_schema = test_queue_schema_ready
     try:
         with TestClient(app) as c:
             yield c
     finally:
         main_module.probe_elevation_profiles_store = original_profile_probe
         main_module.validate_elevation_jobs_schema = original_schema_probe
+        main_module.validate_auth_attempts_schema = original_auth_schema_probe
 
 ## Removed autouse temp-user provision to avoid overriding seeded users
 

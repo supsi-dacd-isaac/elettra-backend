@@ -37,6 +37,7 @@ jobs:
       ELETTRA_TEST_ENV_FILE: /dev/null
       ELETTRA_TESTING: "1"
       DATABASE_URL: postgresql+asyncpg://admin:admin@127.0.0.1:5432/elettra
+      AUTH_COUNTER_TEST_DATABASE_URL: postgresql://admin:admin@127.0.0.1:5432/elettra_auth_tests
       APP_SECRET_KEY: ci-release-test-secret-key
       TEST_LOGIN_EMAIL: ci-release@example.com
       TEST_LOGIN_PASSWORD: CI-release-gate_Str0ng!
@@ -96,6 +97,8 @@ jobs:
 
       - name: Initialize test database
         run: |
+          psql -h 127.0.0.1 -U admin -d elettra -v ON_ERROR_STOP=1 \
+            -c 'CREATE DATABASE elettra_auth_tests'
           psql -h 127.0.0.1 -U admin -d elettra \
             -v ON_ERROR_STOP=1 -f db/elettra_schema_init.sql
           psql -h 127.0.0.1 -U admin -d elettra \

@@ -126,7 +126,9 @@ configuration.
 
 The [Turnstile registration protection](docs/turnstile.md) documents CAPTCHA
 configuration, local test keys, the required registration token, and dedicated
-offline tests. Login CAPTCHA and the frontend form integration are later steps.
+offline tests. The frontend registration form sends these tokens; conditional
+login CAPTCHA is a later step. [Shared authentication counters](docs/auth-attempt-counters.md)
+document request quotas, migration 012, configuration, and disposable local SQL tests.
 
 ## Current HVAC policy
 

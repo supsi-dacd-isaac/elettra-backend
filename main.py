@@ -16,6 +16,7 @@ import textwrap
 from app.routers import shift_planner, agency, auth, economic, environmental, gtfs, simulation, user as user_router, yearly_analysis
 from app.core.auth import require_admin
 from app.core.config import get_cached_settings, validate_runtime_secrets
+from app.core.auth_attempts import validate_auth_attempts_schema
 from app.core.request_limits import MaxRequestSizeMiddleware
 from app.schemas.health import HealthCheckResponse, ServiceStatus
 from app.database import AsyncSessionLocal, get_async_session
@@ -420,6 +421,7 @@ async def lifespan(app: FastAPI):
     async with AsyncSessionLocal() as release_session:
         await release_session.execute(text("SELECT 1"))
         await validate_elevation_jobs_schema(release_session)
+        await validate_auth_attempts_schema(release_session)
         if os.getenv("ELETTRA_TESTING") != "1":
             prediction_count, optimization_count = (
                 await reconcile_interrupted_simulation_jobs(release_session)
@@ -671,11 +673,12 @@ async def readiness_check(response: Response):
             result = await session.execute(text("SELECT 1"))
             result.fetchone()
             await validate_elevation_jobs_schema(session)
+            await validate_auth_attempts_schema(session)
             elevation_jobs = await elevation_job_health_metadata(session)
             response_time = (time.time() - start_time) * 1000
             services["database"] = ServiceStatus(
                 status="healthy",
-                message="Database connection and migrations 005/006/007/008 are ready",
+                message="Database connection and migrations 005/006/007/008/012 are ready",
                 response_time_ms=round(response_time, 2),
                 last_checked=timestamp,
                 metadata={"elevation_profile_jobs": elevation_jobs},

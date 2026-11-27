@@ -1391,6 +1391,17 @@ INSERT INTO public.gtfs_calendar (service_id, monday, tuesday, wednesday, thursd
 SELECT 'auxiliary_sun', 0, 0, 0, 0, 0, 0, 1, '2020-01-01'::date, '2099-12-31'::date
 WHERE NOT EXISTS (SELECT 1 FROM public.gtfs_calendar WHERE service_id = 'auxiliary_sun');
 
+-- Shared authentication state; the matching incremental migration is 012.
+CREATE TABLE IF NOT EXISTS public.auth_attempt_counters (
+    key_hash varchar(64) PRIMARY KEY,
+    events timestamptz[] NOT NULL DEFAULT '{}'::timestamptz[],
+    expires_at timestamptz NOT NULL,
+    CONSTRAINT auth_attempt_counters_key_hash_check CHECK (key_hash ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT auth_attempt_counters_events_check CHECK (cardinality(events) <= 1000)
+);
+CREATE INDEX IF NOT EXISTS auth_attempt_counters_expires_at_idx
+    ON public.auth_attempt_counters (expires_at);
+
 -- Content-addressed inputs used by operational HVAC policies. Existing runs
 -- and mutable weather tables are not rewritten or backfilled.
 CREATE TABLE IF NOT EXISTS public.hvac_weather_snapshots (

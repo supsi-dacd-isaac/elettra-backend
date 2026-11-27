@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi import Response
 import pytest
+from sqlalchemy.exc import OperationalError
 
 import main
 from elettra_core import FEATURE_CONTRACT_VERSION
@@ -12,12 +13,14 @@ from elettra_core import FEATURE_CONTRACT_VERSION
 # functions so readiness behavior itself is exercised.
 _REAL_PROFILE_STORE_PROBE = main.probe_elevation_profiles_store
 _REAL_SCHEMA_PROBE = main.validate_elevation_jobs_schema
+_REAL_AUTH_SCHEMA_PROBE = main.validate_auth_attempts_schema
 
 
 @pytest.fixture(autouse=True)
 def _use_real_runtime_probes(monkeypatch):
     monkeypatch.setattr(main, "probe_elevation_profiles_store", _REAL_PROFILE_STORE_PROBE)
     monkeypatch.setattr(main, "validate_elevation_jobs_schema", _REAL_SCHEMA_PROBE)
+    monkeypatch.setattr(main, "validate_auth_attempts_schema", _REAL_AUTH_SCHEMA_PROBE)
 
 
 class _ScalarResult:
@@ -41,6 +44,8 @@ class _ScalarResult:
 class _ReadySession:
     async def execute(self, statement, parameters=None):
         sql = str(statement)
+        if "FROM public.auth_attempt_counters" in sql:
+            return _ScalarResult()
         if parameters and parameters.get("table_name"):
             columns = {
                 "weather_measurements": {"temp_air_original"},
@@ -173,6 +178,7 @@ async def test_readiness_is_200_only_after_schema_and_minio_preflights(monkeypat
     assert response.status_code == 200
     assert payload.status == "healthy"
     assert "005/006/007/008" in payload.services["database"].message
+    assert "012" in payload.services["database"].message
     assert payload.services["database"].metadata["elevation_profile_jobs"] == {
         "total": 984,
         "succeeded": 984,
@@ -199,6 +205,44 @@ async def test_schema_preflight_rejects_partial_migration():
 
     with pytest.raises(RuntimeError, match="missing or incomplete"):
         await main.validate_elevation_jobs_schema(PartialSession())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["startup", "readiness"])
+async def test_missing_auth_counter_migration_prevents_readiness_and_startup(monkeypatch, phase):
+    class MissingAuthSession(_ReadySession):
+        async def execute(self, statement, parameters=None):
+            if "FROM public.auth_attempt_counters" in str(statement):
+                raise OperationalError("probe", {}, Exception("missing table"))
+            return await super().execute(statement, parameters)
+
+    class SessionContext:
+        async def __aenter__(self):
+            return MissingAuthSession()
+
+        async def __aexit__(self, *_args):
+            pass
+
+    async def sessions():
+        yield MissingAuthSession()
+
+    async def minio_ready():
+        return "MinIO ready"
+
+    monkeypatch.setattr(main, "AsyncSessionLocal", SessionContext)
+    monkeypatch.setattr(main, "get_async_session", sessions)
+    monkeypatch.setattr(main, "probe_elevation_profiles_store", minio_ready)
+    monkeypatch.setattr(main, "configured_release", lambda: None)
+    if phase == "startup":
+        with pytest.raises(RuntimeError, match="012_auth_attempt_counters.sql"):
+            async with main.lifespan(main.app):
+                pytest.fail("Startup must not yield without authentication counters")
+    else:
+        response = Response()
+        payload = await main.readiness_check(response)
+        assert response.status_code == 503
+        assert payload.services["database"].status == "unhealthy"
+        assert "012_auth_attempt_counters.sql" in payload.services["database"].message
 
 
 @pytest.mark.asyncio
