@@ -1,11 +1,11 @@
 # Supervision database foundations (migration 013)
 
-The accepted [agency-independent follow-up](global-supervisor-contract.md) plans
-migration 016, conditional user affiliation, global session snapshots and any
-provenance required to preserve legacy attribution. That migration is not yet
-implemented or applied. Migrations 013–015 remain the current baseline; the
-follow-up must prove preservation of the entire existing database on a restored
-copy before cutover.
+Follow-up step 2 adds [migration 016 storage preparation](global-supervisor-schema.md)
+for the [agency-independent supervisor contract](global-supervisor-contract.md).
+The expansion changes no existing data and temporarily preserves affiliated
+supervisors; conversion/final enforcement are later operations. Whole-database
+restored-copy checks precede any deployment. Migration 016 is required by the
+updated checkout's ORM/preflight but has not been applied to the local deployment.
 
 Migration [013_supervision_schema.sql](../db/migrations/013_supervision_schema.sql)
 implements the storage part of the [supervision contract](supervision-contract.md).

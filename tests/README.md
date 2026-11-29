@@ -140,3 +140,14 @@ Retention and restore regressions run with
 Set `SUPERVISION_TEST_POSTGRES_IMAGE=postgres:16-alpine` to verify the CI major.
 See [maintenance](../docs/supervision-maintenance.md) and
 [paired rollout](../docs/captcha-supervision-rollout.md) for operator procedures.
+
+## Global-supervisor storage and full data preservation
+
+`bash scripts/test_supervision_schema.sh --global` runs the guarded migration,
+constraint, privilege, snapshot and copy-runner regressions. Repeat with
+`SUPERVISION_TEST_POSTGRES_IMAGE=postgres:16-alpine`. The separate
+`python scripts/test_global_supervisor_copy.py --backup <protected-custom-backup>
+--output <new-protected-directory>` restores into its own disposable PostgreSQL
+and compares all typed rows, sequences, foreign keys and large objects before/after
+migration 016 and reapplication. It has no deployment DSN input and never applies
+a migration to a live DB. See [the schema contract](../docs/global-supervisor-schema.md).

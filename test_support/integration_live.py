@@ -77,7 +77,7 @@ async def prepare():
                         ids['event'], owner, agencies['alpha'], ids['deleted'], json.dumps({'password_hash': CANARY}))
         await c.execute("CREATE ROLE elettra_live_runtime LOGIN PASSWORD 'integration-runtime-password'; GRANT elettra_audit_writer TO elettra_live_runtime")
         # Preserve the append-only audit/session/state grants from migration 013.
-        tables = await c.fetch("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('audit_events','auth_sessions','supervision_state')")
+        tables = await c.fetch("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('audit_events','auth_sessions','supervision_state','supervision_agency_provenance')")
         for row in tables:
             await c.execute(f'GRANT SELECT,INSERT,UPDATE,DELETE ON public."{row[0]}" TO elettra_live_runtime')
         await c.execute('GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO elettra_live_runtime')

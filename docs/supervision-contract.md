@@ -18,7 +18,8 @@ baseline is now running locally; release publication, staging and production
 remain separate. On 2026-11-29, follow-up step 1 accepted the
 [agency-independent supervisor contract](global-supervisor-contract.md), including
 whole-database data compatibility. That contract supersedes the affiliation
-requirement below for the planned update; follow-up steps 2–8 are pending.
+requirement below for the planned update. Follow-up step 2 prepares
+[storage](global-supervisor-schema.md); steps 3–8 and deployment remain pending.
 This documentation change does not modify the running local stack or its data.
 
 ## 1. Scope and existing boundaries
@@ -90,8 +91,8 @@ for such accounts return the existing non-disclosing `404` response.
 The current implementation requires an affiliation for all users. The accepted
 [agency-independent follow-up](global-supervisor-contract.md#identity-and-permission-invariants)
 replaces this with a null current affiliation for `supervisor` and a valid,
-non-null agency for ordinary roles. Its migration and paired application changes
-are pending. Do not create a fictitious global agency or change ordinary users'
+non-null agency for ordinary roles. Migration 016 prepares storage without
+converting users; the paired application/conversion steps remain pending. Do not create a fictitious global agency or change ordinary users'
 ownership rules. Preserve existing work and historical agency snapshots when
 converting affiliated supervisors; the current agency-required runtime cannot
 serve the new identity before the coordinated update.

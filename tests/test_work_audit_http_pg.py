@@ -17,7 +17,7 @@ from test_supervision_schema_pg import database, RUNTIME  # noqa: F401
 @pytest_asyncio.fixture
 async def http_work(lifecycle, monkeypatch):
     x = lifecycle
-    tables = await x.c.fetch("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('audit_events','auth_sessions','supervision_state')")
+    tables = await x.c.fetch("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('audit_events','auth_sessions','supervision_state','supervision_agency_provenance')")
     for row in tables:
         await x.c.execute(f'GRANT SELECT,INSERT,UPDATE,DELETE ON public.{row[0]} TO {RUNTIME}')
     sessions = async_sessionmaker(x.db.sessions.kw['bind'], class_=WorkAuditAsyncSession,

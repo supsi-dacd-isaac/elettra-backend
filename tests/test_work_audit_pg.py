@@ -25,7 +25,7 @@ from test_supervision_schema_pg import database, seed_owner, RUNTIME  # noqa: F4
 async def work(database, monkeypatch):
     c = database.connection
     agency, owner = await seed_owner(c)
-    tables = await c.fetch("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('audit_events','auth_sessions','supervision_state')")
+    tables = await c.fetch("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('audit_events','auth_sessions','supervision_state','supervision_agency_provenance')")
     for row in tables:
         await c.execute(f'GRANT SELECT,INSERT,UPDATE,DELETE ON public.{row[0]} TO {RUNTIME}')
     metrics = SimpleNamespace(note_failure=Mock(), note_success=Mock())

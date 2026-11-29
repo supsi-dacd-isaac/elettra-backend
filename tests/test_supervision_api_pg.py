@@ -26,7 +26,7 @@ async def supervision(lifecycle, monkeypatch):
     c = x.c
     await set_supervisor_role(x.db.admin_sessions, user_id=x.user, role='supervisor', reason='Test oversight')
     x.auth = headers(await login(x))
-    tables = await c.fetch("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('audit_events','auth_sessions','supervision_state')")
+    tables = await c.fetch("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('audit_events','auth_sessions','supervision_state','supervision_agency_provenance')")
     for row in tables:
         await c.execute(f'GRANT SELECT ON public.{row[0]} TO {RUNTIME}')
     monkeypatch.setitem(app.dependency_overrides, get_supervision_sessions, lambda: x.db.sessions)

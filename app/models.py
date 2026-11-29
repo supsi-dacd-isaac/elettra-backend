@@ -9,7 +9,8 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from app.core.supervision_definitions import (
     AUDIT_ACTIONS, SECURITY_ACTIONS, SESSION_END_REASONS, STORED_ROLES,
-    WORK_CONTEXT_CHECK, sql_text_array,
+    WORK_CONTEXT_CHECK, USER_AGENCY_CHECK, SESSION_AGENCY_CHECK,
+    PROVENANCE_RESOURCE_KINDS, PROVENANCE_BASIS, sql_text_array,
 )
 
 class Base(DeclarativeBase):
@@ -252,7 +253,9 @@ class AuthSessions(Base):
     __tablename__ = 'auth_sessions'
     __table_args__ = (
         PrimaryKeyConstraint('id', name='auth_sessions_pkey'),
-        CheckConstraint('char_length(btrim(agency_name_at_login)) > 0', name='auth_sessions_agency_name_check'),
+        CheckConstraint('agency_name_at_login IS NULL OR char_length(btrim(agency_name_at_login)) > 0', name='auth_sessions_agency_name_check'),
+        CheckConstraint(SESSION_AGENCY_CHECK, name='auth_sessions_agency_context_check'),
+        CheckConstraint(f'role_at_login IS NULL OR role_at_login = ANY ({sql_text_array(STORED_ROLES)})', name='auth_sessions_role_check'),
         CheckConstraint('expires_at > created_at', name='auth_sessions_expiry_check'),
         CheckConstraint('last_seen_at >= created_at AND last_seen_at <= expires_at', name='auth_sessions_seen_check'),
         CheckConstraint(
@@ -271,13 +274,38 @@ class AuthSessions(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
     user_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
-    agency_id_at_login: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
-    agency_name_at_login: Mapped[str] = mapped_column(String(500), nullable=False)
+    agency_id_at_login: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid, nullable=True)
+    agency_name_at_login: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    role_at_login: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('clock_timestamp()'))
     expires_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False)
     last_seen_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('clock_timestamp()'))
     ended_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
     end_reason: Mapped[Optional[str]] = mapped_column(String(32))
+
+
+class SupervisionAgencyProvenance(Base):
+    """Operator-captured legacy attribution; independent of audit retention/FKs."""
+
+    __tablename__ = 'supervision_agency_provenance'
+    __table_args__ = (
+        PrimaryKeyConstraint('resource_kind', 'resource_id', name='supervision_agency_provenance_pkey'),
+        CheckConstraint(f'resource_kind = ANY ({sql_text_array(PROVENANCE_RESOURCE_KINDS)})', name='supervision_agency_provenance_kind_check'),
+        CheckConstraint('char_length(btrim(agency_name)) > 0', name='supervision_agency_provenance_name_check'),
+        CheckConstraint(f"basis = '{PROVENANCE_BASIS}'", name='supervision_agency_provenance_basis_check'),
+        Index('supervision_agency_provenance_owner_idx', 'owner_user_id', 'resource_kind', 'resource_id'),
+        Index('supervision_agency_provenance_operation_idx', 'operation_id'),
+        {'schema': 'public'},
+    )
+
+    resource_kind: Mapped[str] = mapped_column(Text, nullable=False)
+    resource_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    owner_user_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    agency_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    agency_name: Mapped[str] = mapped_column(String(500), nullable=False)
+    operation_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    captured_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('clock_timestamp()'))
+    basis: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'owner_affiliation_before_global_scope'"))
 
 
 class AuditEvents(Base):
@@ -354,20 +382,21 @@ class Users(Base):
     __tablename__ = 'users'
     __table_args__ = (
         CheckConstraint(f'role = ANY ({sql_text_array(STORED_ROLES)})', name='users_role_check'),
+        CheckConstraint(USER_AGENCY_CHECK, name='users_agency_check'),
         ForeignKeyConstraint(['company_id'], ['gtfs_agencies.id'], ondelete='CASCADE', name='users_gtfs_agencies_id_fkey'),
         PrimaryKeyConstraint('id', name='users_pkey'),
         UniqueConstraint('email', name='users_email_key')
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
-    company_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    company_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid, nullable=True)
     email: Mapped[str] = mapped_column(Text, nullable=False)
     full_name: Mapped[str] = mapped_column(Text, nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     role: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
 
-    company: Mapped['GtfsAgencies'] = relationship('GtfsAgencies', back_populates='users')
+    company: Mapped[Optional['GtfsAgencies']] = relationship('GtfsAgencies', back_populates='users')
     buses_models: Mapped[list['BusesModels']] = relationship('BusesModels', back_populates='user')
     depots: Mapped[list['Depots']] = relationship('Depots', back_populates='user')
     buses: Mapped[list['Buses']] = relationship('Buses', back_populates='user')

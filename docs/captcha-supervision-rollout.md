@@ -1,8 +1,9 @@
 # Paired CAPTCHA / supervision release runbook
 
 The accepted [agency-independent follow-up](global-supervisor-contract.md)
-is a required part of the planned combined release. Only its documentation step
-is complete; migration 016 and the paired code/provisioning changes are pending.
+is a required part of the planned combined release. Steps 1–2 define the contract
+and prepare [storage 016](global-supervisor-schema.md); the paired authentication,
+provisioning, API, frontend and deployment changes are pending.
 The procedure below describes the current agency-affiliated baseline. Its final
 update and the follow-up whole-database restored-copy gate are required before
 using it for the global-supervisor cutover.
@@ -49,7 +50,8 @@ necessary business-table CRUD and sequence grants, but no database/schema
 ownership, DDL, audit update/delete or maintenance membership. The migration
 already supplies event/session/state grants through the writer group. When
 assigning business grants, explicitly exclude `audit_events`, `auth_sessions`
-and `supervision_state`; do not use an unqualified ALL TABLES write grant. The
+and `supervision_state`, plus `supervision_agency_provenance` after expansion 016;
+do not use an unqualified ALL TABLES write grant. The
 new application preflight rejects an owner/superuser or unsafe audit grants.
 
 Create a different LOGIN belonging to `elettra_audit_maintainer` for the retention

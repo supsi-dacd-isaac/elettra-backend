@@ -15,8 +15,9 @@ case "${1:-}" in
   --work) task_tests+=(tests/test_work_audit_pg.py tests/test_work_audit_http_pg.py) ;;
   --authorization) task_tests+=(tests/test_supervisor_authorization.py tests/test_supervisor_provisioning_pg.py tests/test_supervisor_cli.py tests/auth/test_role_authorization_contract.py) ;;
   --sessions) task_tests+=(tests/test_supervisor_authorization.py tests/test_supervisor_provisioning_pg.py tests/test_supervisor_cli.py tests/auth/test_role_authorization_contract.py tests/test_auth_sessions_pg.py tests/test_security_audit.py) ;;
+  --global) task_tests+=(tests/test_global_supervisor_schema_pg.py tests/test_global_supervisor_copy.py tests/test_docker_context.py) ;;
   --cleanup) task_tests+=(tests/test_supervision_cleanup_pg.py tests/test_supervision_cleanup_cli.py tests/test_supervision_history_coverage.py) ;;
-  *) echo 'Usage: test_supervision_schema.sh [--authorization|--sessions|--work|--api|--cleanup]' >&2; exit 1 ;;
+  *) echo 'Usage: test_supervision_schema.sh [--authorization|--sessions|--work|--api|--cleanup|--global]' >&2; exit 1 ;;
 esac
 if [[ "$#" -gt 1 ]]; then echo 'Only one fixed test mode is accepted.' >&2; exit 1; fi
 case "$task_image" in

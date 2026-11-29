@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MIGRATION = ROOT / 'db/migrations/013_supervision_schema.sql'
 OPERATION_MIGRATION = ROOT / 'db/migrations/014_simulation_audit_operation.sql'
 HISTORY_MIGRATION = ROOT / 'db/migrations/015_supervision_history_floors.sql'
+GLOBAL_MIGRATION = ROOT / 'db/migrations/016_global_supervisor_storage.sql'
 INIT = ROOT / 'db/elettra_schema_init.sql'
 MARKER = '-- Incremental schema foundation: 013_supervision_schema.sql\n'
 RUNTIME = 'elettra_supervision_test_runtime'
@@ -58,6 +59,7 @@ async def database():
         await connection.execute(MIGRATION.read_text())
         await connection.execute(OPERATION_MIGRATION.read_text())
         await connection.execute(HISTORY_MIGRATION.read_text())
+        await connection.execute(GLOBAL_MIGRATION.read_text())
         for role, group in ((RUNTIME, 'elettra_audit_writer'), (MAINTENANCE, 'elettra_audit_maintainer')):
             await connection.execute(f'DROP ROLE IF EXISTS {role}; CREATE ROLE {role} NOLOGIN; GRANT {group} TO {role}')
         await connection.execute(f"ALTER ROLE {RUNTIME} LOGIN PASSWORD 'local-only-supervision-tests'")
@@ -142,6 +144,7 @@ async def test_reapplication_preserves_activation_events_sessions_and_users(data
     await c.execute(MIGRATION.read_text())
     await c.execute(OPERATION_MIGRATION.read_text())
     await c.execute(HISTORY_MIGRATION.read_text())
+    await c.execute(GLOBAL_MIGRATION.read_text())
     assert await c.fetchrow('SELECT * FROM public.supervision_state') == state
     assert await c.fetchval('SELECT id FROM public.audit_events') == event_id
     assert await c.fetchval('SELECT id FROM public.auth_sessions') == sid
@@ -181,6 +184,7 @@ async def test_upgrade_preserves_preexisting_work_without_inventing_history(data
     await c.execute(MIGRATION.read_text())
     await c.execute(OPERATION_MIGRATION.read_text())
     await c.execute(HISTORY_MIGRATION.read_text())
+    await c.execute(GLOBAL_MIGRATION.read_text())
     for table, old in (('optimization_runs', run), ('yearly_analysis', analysis)):
         current = await c.fetchrow(f'SELECT * FROM public.{table} WHERE id=$1', old['id'])
         assert all(current[key] == value for key, value in old.items())
@@ -195,7 +199,7 @@ async def test_upgrade_preserves_preexisting_work_without_inventing_history(data
 def test_canonical_dump_regeneration_preserves_migration_blocks(tmp_path):
     source = (ROOT / 'db/elettra_schema.sql').read_text()
     init = INIT.read_text()
-    for name in ('012_auth_attempt_counters.sql', '013_supervision_schema.sql', '014_simulation_audit_operation.sql', '015_supervision_history_floors.sql'):
+    for name in ('012_auth_attempt_counters.sql', '013_supervision_schema.sql', '014_simulation_audit_operation.sql', '015_supervision_history_floors.sql', '016_global_supervisor_storage.sql'):
         sql = (ROOT / 'db/migrations' / name).read_text()
         assert sql in source
         assert sql in init

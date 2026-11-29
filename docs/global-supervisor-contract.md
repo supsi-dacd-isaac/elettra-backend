@@ -2,19 +2,22 @@
 
 Accepted on 2026-11-29. This is step 1 of the eight-step follow-up to the
 implemented CAPTCHA/supervision work. Step 1 changes documentation only;
-steps 2–8, including migration 016 and the local account conversion, are pending.
+Step 2 now adds [storage preparation](global-supervisor-schema.md); steps 3–8,
+including account conversion and final enforcement, remain pending.
 Both repositories remain on `codex/captcha-monitoring-supervisor`.
 
 This contract replaces the mandatory supervisor affiliation in the
 [original contract](supervision-contract.md#2-permissions-and-provisioning).
-It does not change the deployed implementation, which currently requires an
-agency for every user and login session. Existing operational commands and
+The local deployment still requires an agency for every user and login session;
+no deployment migration/conversion has been performed by these follow-up commits. Existing operational commands and
 migration 013–015 documentation describe that implementation until their later
 updates. The combined release must include this follow-up and its verification.
 
 ## Identity and permission invariants
 
-The target database invariant after cutover is:
+Migration 016 is a non-mutating expansion that temporarily accepts existing
+affiliated supervisors. The later audited operator conversion and explicit final
+constraint enforce the target database invariant after cutover:
 
 | Role | Current affiliation | Access |
 | --- | --- | --- |
@@ -208,7 +211,7 @@ lost. No release version, tag, publication or environment update occurs in step 
 | Step | Scope and intended commit | Acceptance |
 | --- | --- | --- |
 | 1 | Backend docs: `docs(supervision): define agency-independent supervisors` | This accepted contract, linked baseline docs and whole-DB compatibility requirements |
-| 2 | DB/backend: `feat(db): support agency-independent supervisors` | Planned migration 016, conditional constraints, role snapshots/provenance, ORM/init/preflight and image packaging; isolated preservation checks |
+| 2 | DB/backend: `feat(db): support agency-independent supervisors` | Expansion 016, conditional constraints, role snapshots/provenance, ORM/init/preflight, packaged final constraint and isolated whole-data preservation checks |
 | 3 | Backend: `feat(auth): support global supervisor sessions` | Login/profile/session/audit handling without an agency; ordinary boundaries preserved |
 | 4 | Backend: `feat(supervision): provision supervisors without agency affiliation` | Audited atomic creation/promotion/conversion; explicit valid agency for demotion |
 | 5 | Backend: `fix(supervision): include global users in monitoring` | Null-safe DTOs, lists/details/totals and truthful attribution/filter compatibility |
@@ -217,5 +220,6 @@ lost. No release version, tag, publication or environment update occurs in step 
 | 8 | Ops docs: `docs(ops): document global supervisor cutover`; local update | Verified backup, paired local migration/deployment, existing supervisor conversion and final smoke checks |
 
 Completing step 1 leaves SQL, application code, live accounts, sessions and DB
-contents unchanged. Steps 2–8 remain pending. The release remains the combined
+contents unchanged. Step 2 prepares storage without changing any existing row;
+steps 3–8 remain pending. The release remains the combined
 CAPTCHA/supervision release, with publication/staging/production handled later.

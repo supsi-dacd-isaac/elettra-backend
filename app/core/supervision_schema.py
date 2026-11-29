@@ -1,4 +1,4 @@
-"""Read-only preflight for migrations 013/014/015 and effective runtime grants."""
+"""Read-only preflight for migrations 013/014/015/016 and effective runtime grants."""
 
 import json
 import re
@@ -8,15 +8,16 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.schema import CreateIndex
 
-from app.models import AuditEvents, AuthSessions, SupervisionState, PredictionRuns, OptimizationRuns, YearlyAnalysis, Users
+from app.models import AuditEvents, AuthSessions, SupervisionState, PredictionRuns, OptimizationRuns, YearlyAnalysis, Users, SupervisionAgencyProvenance
 from app.core.supervision_definitions import GUARD_FUNCTION_BODIES
 
 
-MIGRATION = "db/migrations/013_supervision_schema.sql, 014_simulation_audit_operation.sql and 015_supervision_history_floors.sql"
-NEW_TABLES = (SupervisionState.__table__, AuthSessions.__table__, AuditEvents.__table__)
+MIGRATION = "db/migrations/013_supervision_schema.sql, 014_simulation_audit_operation.sql, 015_supervision_history_floors.sql and 016_global_supervisor_storage.sql"
+NEW_TABLES = (SupervisionState.__table__, AuthSessions.__table__, AuditEvents.__table__, SupervisionAgencyProvenance.__table__)
 WORK_TABLES = (PredictionRuns.__table__, OptimizationRuns.__table__, YearlyAnalysis.__table__)
 TABLE_NAMES = [table.name for table in (*NEW_TABLES, *WORK_TABLES)] + ["users"]
 TRIGGERS = {
+    'supervision_agency_provenance': ('agency_provenance_immutable', 'reject_agency_provenance_change'),
     "audit_events": ("audit_events_immutable", "reject_audit_event_update"),
     "auth_sessions": ("auth_sessions_guard", "guard_auth_session_update"),
     "supervision_state": ("supervision_state_guard", "guard_supervision_state_update"),
@@ -38,7 +39,8 @@ SELECT jsonb_build_object(
     WHERE n.nspname='public' AND c.relname=ANY(:tables)),
   'constraints', (SELECT jsonb_agg(jsonb_build_object(
       'table', c.relname, 'name', k.conname, 'kind', k.contype,
-      'validated', k.convalidated, 'expression', pg_get_expr(k.conbin, k.conrelid),
+      'validated', k.convalidated, 'referenced_table', CASE WHEN k.contype='f' THEN k.confrelid::regclass::text END,
+      'delete_action', k.confdeltype, 'update_action', k.confupdtype, 'expression', pg_get_expr(k.conbin, k.conrelid),
       'columns', (SELECT jsonb_agg(a.attname ORDER BY p.ordinality)
           FROM unnest(k.conkey) WITH ORDINALITY p(attnum, ordinality)
           JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=p.attnum)))
@@ -83,6 +85,9 @@ SELECT jsonb_build_object(
     'sessions_delete', has_table_privilege(current_user, to_regclass('public.auth_sessions'), 'DELETE,TRUNCATE,REFERENCES,TRIGGER'),
     'session_updates', (SELECT jsonb_object_agg(a.attname, has_column_privilege(current_user, a.attrelid, a.attnum, 'UPDATE'))
         FROM pg_attribute a WHERE a.attrelid=to_regclass('public.auth_sessions') AND a.attnum>0 AND NOT a.attisdropped),
+    'provenance_read', has_table_privilege(current_user, to_regclass('public.supervision_agency_provenance'), 'SELECT'),
+    'provenance_write', has_table_privilege(current_user, to_regclass('public.supervision_agency_provenance'), 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+        OR has_any_column_privilege(current_user, to_regclass('public.supervision_agency_provenance'), 'INSERT,UPDATE,REFERENCES'),
     'state_read', has_table_privilege(current_user, to_regclass('public.supervision_state'), 'SELECT'),
     'state_mutate', has_table_privilege(current_user, to_regclass('public.supervision_state'), 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),
     'state_column_update', has_any_column_privilege(current_user, to_regclass('public.supervision_state'), 'UPDATE'))
@@ -138,10 +143,24 @@ def schema_problems(catalog: dict, *, runtime_writer: bool = True) -> list[str]:
             actual = indexes.get((table.name, index.name))
             if not actual or not actual['valid'] or _normalize(actual['definition']) != _normalize(CreateIndex(index).compile(dialect=dialect)):
                 problems.append(f"index {index.name}")
-    role_check = next(c for c in Users.__table__.constraints if c.name == 'users_role_check')
-    actual_role = constraints.get(('users', 'users_role_check'))
-    if not actual_role or not actual_role['validated'] or _normalize(actual_role['expression']) != _normalize(role_check.sqltext):
-        problems.append('constraint users_role_check')
+    for check in (c for c in Users.__table__.constraints if isinstance(c, CheckConstraint)):
+        actual = constraints.get(('users', check.name))
+        if not actual or not actual['validated'] or _normalize(actual['expression']) != _normalize(check.sqltext):
+            problems.append(f'constraint {check.name}')
+    company = columns.get(('users', 'company_id'))
+    if not company or company['nullable'] is not True or _normalize(company['type']) != 'uuid':
+        problems.append('column users.company_id')
+    foreign_key = constraints.get(('users', 'users_gtfs_agencies_id_fkey'))
+    if (not foreign_key or not foreign_key['validated'] or foreign_key['kind'] != 'f'
+            or foreign_key['columns'] != ['company_id']
+            or _normalize(foreign_key['referenced_table']) != 'gtfs_agencies'
+            or foreign_key['delete_action'] != 'c' or foreign_key['update_action'] != 'a'):
+        problems.append('foreign key users_gtfs_agencies_id_fkey')
+    # Expansion accepts the legacy affiliated identity. Once explicitly installed,
+    # the final cutover constraint must be validated and have its exact meaning.
+    final_check = constraints.get(('users', 'users_global_supervisor_check'))
+    if final_check and (not final_check['validated'] or _normalize(final_check['expression']) != _normalize("role <> 'supervisor' OR company_id IS NULL")):
+        problems.append('constraint users_global_supervisor_check')
     for row in catalog.get('constraints') or []:
         if row['kind'] == 'f' and row['table'] in {t.name for t in NEW_TABLES}:
             problems.append(f"unexpected history foreign key {row['name']}")
@@ -152,7 +171,7 @@ def schema_problems(catalog: dict, *, runtime_writer: bool = True) -> list[str]:
     ]
     for table, name, function in required_triggers:
         actual = triggers.get((table, name))
-        if (not actual or actual['enabled'] not in {'O', 'A'} or actual['type'] != 19
+        if (not actual or actual['enabled'] not in {'O', 'A'} or actual['type'] != (27 if table == 'supervision_agency_provenance' else 19)
             or actual['function'] != function or actual['schema'] != 'public'
             or actual['definer'] or actual['arguments'] or actual['when'] or actual['columns'] or (runtime_writer and actual['owner_reachable'])
             or actual['config'] != ['search_path=pg_catalog']
@@ -165,11 +184,11 @@ def schema_problems(catalog: dict, *, runtime_writer: bool = True) -> list[str]:
     if not runtime_writer:
         return problems
     permissions = catalog.get('permissions') or {}
-    for name in ('audit_read', 'audit_insert', 'sessions_read', 'sessions_insert', 'state_read'):
+    for name in ('audit_read', 'audit_insert', 'sessions_read', 'sessions_insert', 'state_read', 'provenance_read'):
         if permissions.get(name) is not True:
             problems.append(f"runtime missing {name}")
     for name in ('unsafe_identity', 'database_owner', 'schema_owner', 'audit_owner', 'maintenance_member', 'audit_mutate', 'audit_column_update',
-                 'sessions_delete', 'state_mutate', 'state_column_update'):
+                 'provenance_write', 'sessions_delete', 'state_mutate', 'state_column_update'):
         if permissions.get(name) is not False:
             problems.append(f"unsafe runtime {name}")
     updates = permissions.get('session_updates') or {}

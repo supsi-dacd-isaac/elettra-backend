@@ -232,8 +232,9 @@ See:
 
 The accepted [agency-independent supervisor contract](docs/global-supervisor-contract.md)
 defines the next update and its entire-database compatibility requirements.
-Only its documentation step is complete; the current local runtime still uses
-agency-affiliated supervisors until the paired migration/application cutover.
+Contract and [storage preparation](docs/global-supervisor-schema.md) are complete;
+the current local runtime still uses agency-affiliated supervisors until the later
+paired migration/application cutover.
 
 [Retention maintenance](docs/supervision-maintenance.md) uses a separate database
 identity and bounded, preview-first cleanup. The

@@ -1,6 +1,8 @@
 # Supervision retention maintenance
 
-The maintenance CLI implements physical retention for migrations 013/014/015. Migration
+The maintenance CLI implements physical retention on supervision storage. The
+updated checkout also requires [expansion 016](global-supervisor-schema.md) at
+preflight; its provenance table is SELECT-only and is never pruned. Migration
 015 adds durable history floors; no application HTTP maintenance endpoint is exposed. Supervision queries
 already enforce the same logical cutoffs before physical deletion runs.
 

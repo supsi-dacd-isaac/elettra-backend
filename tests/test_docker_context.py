@@ -58,8 +58,8 @@ def test_operator_commands_and_incremental_migrations_ship_without_dev_scripts()
         assert directory+'/**' in rules
     for name in ('scripts/manage_supervisor.py', 'scripts/activate_session_auth.py', 'scripts/cleanup_supervision.py',
                  'db/migrations/012_auth_attempt_counters.sql', 'db/migrations/013_supervision_schema.sql',
-                 'db/migrations/014_simulation_audit_operation.sql', 'db/migrations/015_supervision_history_floors.sql',
-                 'ops/revoke_restored_sessions.sql'):
+                 'db/migrations/014_simulation_audit_operation.sql', 'db/migrations/015_supervision_history_floors.sql', 'db/migrations/016_global_supervisor_storage.sql',
+                 'ops/revoke_restored_sessions.sql', 'ops/enforce_global_supervisors.sql'):
         assert (repository/name).is_file()
         assert '!'+name in rules
     assert '!scripts/**' not in rules and '!ops/**' not in rules
