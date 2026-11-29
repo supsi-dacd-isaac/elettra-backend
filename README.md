@@ -219,6 +219,10 @@ See:
 
 ## Tests
 
+The combined CAPTCHA/supervision verification workflow is documented in
+[`docs/combined-release-checks.md`](docs/combined-release-checks.md). It includes
+a disposable full-stack runner and the complete frontend regression gate.
+
 The full release gate is the pytest suite:
 
 ```bash

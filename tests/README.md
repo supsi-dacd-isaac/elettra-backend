@@ -10,6 +10,11 @@ Shared fixtures and environment isolation live in `tests/conftest.py`.
 
 ## Run tests
 
+For the combined CAPTCHA/supervision release, use the
+[disposable full-stack runner](../docs/combined-release-checks.md). It runs the
+complete backend suite and desktop/mobile integration against new PostgreSQL and
+MinIO instances, without contacting or migrating an application deployment.
+
 Use the repository wrapper for a local full run:
 
 ```bash
