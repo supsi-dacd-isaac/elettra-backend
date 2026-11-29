@@ -71,3 +71,16 @@ def test_existing_evidence_directory_is_not_overwritten_and_errors_do_not_echo_p
     assert result.returncode==1 and sentinel.read_text()=='preserve'
     assert 'private-backup' not in result.stdout+result.stderr
     assert 'private-source-canary' not in result.stdout+result.stderr
+
+
+def test_finalization_requires_an_explicit_copied_target_before_creating_evidence(tmp_path):
+    from pathlib import Path
+    import subprocess
+    import sys
+    output = tmp_path/'new-evidence'
+    script = Path(__file__).resolve().parents[1]/'scripts/test_global_supervisor_copy.py'
+    result = subprocess.run([sys.executable, str(script), '--backup', str(tmp_path/'absent.dump'),
+                             '--output', str(output), '--enforce-global'], capture_output=True, text=True, timeout=20)
+    assert result.returncode == 2
+    assert '--enforce-global requires an explicit --convert-user' in result.stderr
+    assert not output.exists()

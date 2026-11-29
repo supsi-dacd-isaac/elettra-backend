@@ -6,8 +6,9 @@ Steps 2–6 add [storage preparation](global-supervisor-schema.md) and
 [global authentication/audit](global-supervisor-auth.md) and
 [operator provisioning/conversion](global-supervisor-provisioning.md) and
 [global monitoring](global-supervisor-monitoring.md), with the
-[paired frontend](global-supervisor-frontend.md) in step 6. Steps 7–8, final
-verification and coordinated local cutover/enforcement, remain pending.
+[paired frontend](global-supervisor-frontend.md) in step 6. Step 7 supplies the
+[final verification gate](global-supervisor-verification.md); coordinated local
+cutover/enforcement remains step 8.
 Both repositories remain on `codex/captcha-monitoring-supervisor`.
 
 This contract replaces the mandatory supervisor affiliation in the
@@ -224,5 +225,6 @@ lost. No release version, tag, publication or environment update occurs in step 
 
 Completing step 1 leaves SQL, application code, live accounts, sessions and DB
 contents unchanged. Step 2 prepares storage without changing any existing row, and step 3 supports
-global authentication without converting accounts. Steps 4–8 remain pending. The release remains the combined
+global authentication without converting accounts. Steps 4–7 supply the operator,
+monitoring, frontend and final verification; local cutover remains step 8. The release remains the combined
 CAPTCHA/supervision release, with publication/staging/production handled later.

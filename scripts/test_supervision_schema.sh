@@ -24,7 +24,8 @@ case "${1:-}" in
 esac
 if [[ "$#" -gt 1 ]]; then echo 'Only one fixed test mode is accepted.' >&2; exit 1; fi
 case "$task_image" in
-  postgres:16-alpine|postgres:18-alpine) ;;
+  postgres:16-alpine) task_data_path='/var/lib/postgresql/data' ;;
+  postgres:18-alpine) task_data_path='/var/lib/postgresql' ;;
   *) echo 'Use cached postgres:16-alpine or postgres:18-alpine for schema tests.' >&2; exit 1 ;;
 esac
 cleanup() {
@@ -38,10 +39,19 @@ trap 'exit 143' TERM
 
 docker run -d --rm --pull=never --name "$task_container" \
   --cpuset-cpus="$task_cpus" \
-  --tmpfs /var/lib/postgresql:rw,nosuid,nodev,size=512m \
+  --tmpfs "${task_data_path}:rw,nosuid,nodev,size=512m" \
   -p 127.0.0.1::5432 \
   -e POSTGRES_USER=supervision_tests -e POSTGRES_PASSWORD=local-supervision-tests \
   -e POSTGRES_DB=elettra_supervision_tests "$task_image" >/dev/null
+docker inspect "$task_container" --format '{"tmpfs":{{json .HostConfig.Tmpfs}},"mounts":{{json .Mounts}}}' | "$task_python" -c '
+import json, sys
+layout = json.load(sys.stdin)
+assert "size=512m" in layout["tmpfs"].get(sys.argv[1], ""), "Disposable PostgreSQL data must use the bounded tmpfs"
+assert not any(m["Type"] == "volume" for m in layout["mounts"]), "Unexpected anonymous PostgreSQL data volume"
+print("Disposable PostgreSQL data mount verified: bounded tmpfs")
+' "$task_data_path"
+docker exec "$task_container" awk -v expected="$task_data_path" \
+  '$2 == expected && $3 == "tmpfs" { found=1 } END { exit !found }' /proc/mounts
 task_ready=false
 for ((task_attempt=0; task_attempt<50; task_attempt++)); do
   if docker exec "$task_container" pg_isready -h 127.0.0.1 -U supervision_tests -d elettra_supervision_tests >/dev/null 2>&1; then

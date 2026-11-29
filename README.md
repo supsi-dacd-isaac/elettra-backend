@@ -179,8 +179,9 @@ provisioning is transactional and audited. The agency-independent follow-up adds
 [global-supervisor creation/conversion](docs/global-supervisor-provisioning.md),
 with preserved historical attribution and
 [global monitoring APIs](docs/global-supervisor-monitoring.md) with the
-[paired frontend](docs/global-supervisor-frontend.md); final verification and
-coordinated local cutover remain the next steps. Work changes and simulation lifecycle
+[paired frontend](docs/global-supervisor-frontend.md) and the
+[final verification gate](docs/global-supervisor-verification.md); the coordinated
+local cutover is the next step. Work changes and simulation lifecycle
 events now commit with their business state, including background/restart paths;
 the dedicated inspection APIs expose saved data without computation.
 
@@ -240,7 +241,8 @@ Contract, [storage preparation](docs/global-supervisor-schema.md) and
 [global authentication/audit](docs/global-supervisor-auth.md) and
 [operator provisioning/conversion](docs/global-supervisor-provisioning.md) and
 [global monitoring](docs/global-supervisor-monitoring.md) and the
-[paired frontend](docs/global-supervisor-frontend.md) are implemented;
+[paired frontend](docs/global-supervisor-frontend.md) and
+[final verification](docs/global-supervisor-verification.md) are implemented;
 the current local runtime still uses agency-affiliated supervisors until the later
 paired migration/application cutover.
 

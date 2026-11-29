@@ -111,11 +111,19 @@ async def test_events_use_snapshot_actor_scope_and_keep_inspected_resource_agenc
 
 
 @pytest.mark.asyncio
-async def test_all_preserved_resources_keep_agency_filters_details_and_raw_payloads_after_conversion(global_monitor):
+@pytest.mark.parametrize('finalized', [False, True])
+async def test_all_preserved_resources_keep_agency_filters_details_and_raw_payloads_after_conversion(global_monitor, finalized):
     x, d = global_monitor, global_monitor.data
     before = {kind:(await get(x, prefix+str(rid))).json() for kind,(rid,prefix) in details(d).items()}
     result = await convert(x)
     assert result.preserved_resources == 8
+    if finalized:
+        from test_global_supervisor_schema_pg import final
+        snapshot = await database_snapshot(x.c)
+        await final(x.c)
+        await final(x.c)
+        assert_database_preserved(snapshot, await database_snapshot(x.c))
+        assert await x.c.fetchval("SELECT convalidated FROM pg_constraint WHERE conrelid='public.users'::regclass AND conname='users_global_supervisor_check'")
     for kind,(rid,prefix) in details(d).items():
         response = await get(x, prefix+str(rid))
         assert response.status_code == 200, (kind,response.text)

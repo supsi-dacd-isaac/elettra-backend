@@ -57,7 +57,7 @@ def require_owned_target(inspected, run_id):
     return int(bindings[0]['HostPort'])
 
 
-async def compare(port, password, output, convert_user=None):
+async def compare(port, password, output, convert_user=None, enforce_global=False):
     migration_sql = (ROOT/'db/migrations/016_global_supervisor_storage.sql').read_text()
     c = await asyncpg.connect(host='127.0.0.1', port=port, user='copy_owner', password=password, database=DATABASE)
     try:
@@ -98,6 +98,18 @@ async def compare(port, password, output, convert_user=None):
             try:
                 result = await prove_conversion(c, async_sessionmaker(engine, expire_on_commit=False), convert_user, output)
                 print(json.dumps(result), flush=True)
+                if enforce_global:
+                    baseline = json.loads((output/'conversion-after.json').read_text())
+                    final_sql = "SET elettra.global_supervisors_ack='enforce-global-supervisors';\n" + (ROOT/'ops/enforce_global_supervisors.sql').read_text()
+                    await c.execute(final_sql)
+                    await c.execute(final_sql)
+                    assert_database_preserved(baseline, await database_snapshot(c))
+                    if not await c.fetchval("SELECT convalidated FROM pg_constraint WHERE conrelid='public.users'::regclass AND conname='users_global_supervisor_check'"):
+                        raise AssertionError('Final supervisor constraint is not validated.')
+                    final_report = {'all_tables_preserved': True, 'final_constraint_validated': True,
+                                    'idempotent': True, 'deployment_database_modified': False}
+                    (output/'finalization-verification.json').write_text(json.dumps(final_report, indent=2)+'\n')
+                    print(json.dumps(final_report), flush=True)
             finally:
                 await engine.dispose()
     finally:
@@ -110,7 +122,10 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--postgres-image', choices=['postgres:16-alpine','postgres:18-alpine'], default='postgres:18-alpine')
     parser.add_argument('--convert-user', type=UUID, help='Also prove the operator conversion of this exact user in the isolated copy only.')
+    parser.add_argument('--enforce-global', action='store_true', help='After copied-user conversion, prove final constraint enforcement and repeatability.')
     args=parser.parse_args()
+    if args.enforce_global and args.convert_user is None:
+        parser.error('--enforce-global requires an explicit --convert-user in the isolated copy.')
     if not args.backup.is_file(): parser.error('An existing protected PostgreSQL custom backup is required.')
     args.output.mkdir(parents=True,mode=0o700,exist_ok=False)
     os.umask(0o077)
@@ -139,7 +154,7 @@ def main():
         with args.backup.open('rb') as backup, (args.output/'restore.log').open('wb') as log:
             result=subprocess.run(['docker','exec','-i',name,'pg_restore','--exit-on-error','--no-owner','--no-acl','-U','copy_owner','-d',DATABASE],stdin=backup,stdout=log,stderr=log)
         if result.returncode: raise RuntimeError('Backup restore failed; inspect protected restore.log. No migration was applied.')
-        asyncio.run(compare(port,password,args.output,args.convert_user))
+        asyncio.run(compare(port,password,args.output,args.convert_user,args.enforce_global))
     except Exception:
         # Driver/CHECK errors can contain private row values. Keep diagnostics
         # only in the newly owned protected evidence directory.
