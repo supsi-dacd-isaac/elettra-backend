@@ -60,10 +60,23 @@ def event_metadata(action, metadata, *, allowed_endpoints=()):
             pass
     if action == 'auth.session_revoked' and metadata.get('reason') in SESSION_END_REASONS:
         result['reason'] = metadata['reason']
-    if action == 'account.role_changed':
+    if action in {'account.created', 'account.role_changed', 'account.agency_changed'}:
         result.update({key: metadata[key] for key in ('previous_role', 'role') if metadata.get(key) in STORED_ROLES})
         if isinstance(metadata.get('revoked_sessions'), int) and not isinstance(metadata['revoked_sessions'], bool):
             result['revoked_sessions'] = max(0, metadata['revoked_sessions'])
+        if isinstance(metadata.get('preserved_resources'), int) and not isinstance(metadata['preserved_resources'], bool):
+            result['preserved_resources'] = max(0, metadata['preserved_resources'])
+        for prefix in ('previous_agency', 'agency'):
+            agency_id, name = metadata.get(prefix + '_id'), metadata.get(prefix + '_name')
+            if prefix + '_id' not in metadata or prefix + '_name' not in metadata:
+                continue
+            if agency_id is None and name is None:
+                result.update({prefix + '_id': None, prefix + '_name': None})
+            elif isinstance(agency_id, str) and isinstance(name, str) and name.strip():
+                try:
+                    result.update({prefix + '_id': str(UUID(agency_id)), prefix + '_name': saved_json(name[:500])})
+                except ValueError:
+                    pass
     if action.startswith('auth.'):
         endpoint = metadata.get('endpoint')
         if isinstance(endpoint, str) and (endpoint in {'login', 'register'} or endpoint in allowed_endpoints):

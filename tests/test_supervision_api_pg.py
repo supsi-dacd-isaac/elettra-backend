@@ -10,7 +10,6 @@ import pytest_asyncio
 from sqlalchemy import text
 
 from app.routers.supervision import get_supervision_sessions
-from app.services.supervisor_provisioning import set_supervisor_role
 from main import app
 from test_auth_sessions_pg import lifecycle, login, headers  # noqa: F401
 from test_supervision_schema_pg import database, seed_owner, RUNTIME  # noqa: F401
@@ -24,7 +23,10 @@ CANARY = 'never-expose-this-private-canary'
 async def supervision(lifecycle, monkeypatch):
     x = lifecycle
     c = x.c
-    await set_supervisor_role(x.db.admin_sessions, user_id=x.user, role='supervisor', reason='Test oversight')
+    # Baseline monitoring regressions deliberately retain an expansion-era
+    # affiliated actor. Global list/count/provenance behavior is follow-up step 5;
+    # global authentication and real operator transitions have dedicated suites.
+    await c.execute("UPDATE public.users SET role='supervisor' WHERE id=$1", x.user)
     x.auth = headers(await login(x))
     tables = await c.fetch("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('audit_events','auth_sessions','supervision_state','supervision_agency_provenance')")
     for row in tables:

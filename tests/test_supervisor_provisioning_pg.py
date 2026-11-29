@@ -151,7 +151,7 @@ async def test_promoted_and_demoted_account_cannot_reuse_old_tokens(database, mo
         for credential in (token(user, old), create_access_token({'sub': str(user)})):
             assert (await client.get('/auth/me', headers={'Authorization': f'Bearer {credential}'})).status_code == 401
         assert (await client.get('/auth/me', headers={'Authorization': f'Bearer {token(user, fresh)}'})).status_code == 200
-        await set_supervisor_role(database.admin_sessions, user_id=user, role='viewer', reason='Oversight completed')
+        await set_supervisor_role(database.admin_sessions, user_id=user, role='viewer', agency_id=agency, reason='Oversight completed')
         for credential in (token(user, fresh), create_access_token({'sub': str(user)})):
             assert (await client.get('/auth/me', headers={'Authorization': f'Bearer {credential}'})).status_code == 401
 

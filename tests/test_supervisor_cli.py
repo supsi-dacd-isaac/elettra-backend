@@ -48,3 +48,38 @@ def test_driver_errors_do_not_echo_credentials_or_reason():
     assert 'private-password-canary' not in result.stdout + result.stderr
     assert 'private-login' not in result.stdout + result.stderr
     assert 'private-reason-canary' not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize('args', [
+    ['--create', '--role', 'analyst', '--reason', 'Reviewed'],
+    ['--create', '--role', 'supervisor', '--reason', 'Reviewed'],
+    ['--user-id', str(uuid4()), '--role', 'viewer', '--reason', 'Reviewed'],
+    ['--user-id', str(uuid4()), '--role', 'supervisor', '--agency-id', str(uuid4()), '--reason', 'Reviewed'],
+])
+def test_global_identity_arguments_are_checked_without_connecting(args):
+    assert command(args).returncode == 2
+
+
+def test_private_password_file_rejects_public_files_links_and_special_files(tmp_path):
+    from scripts.manage_supervisor import ProvisioningError, read_password
+    secret = tmp_path / 'password'
+    secret.write_text('private-password-canary\n')
+    secret.chmod(0o600)
+    assert read_password(secret) == 'private-password-canary'
+    link = tmp_path / 'link'
+    link.symlink_to(secret)
+    fifo = tmp_path / 'fifo'
+    os.mkfifo(fifo, 0o600)
+    for path in (link, fifo, tmp_path, tmp_path / 'missing'):
+        with pytest.raises(ProvisioningError) as error:
+            read_password(path)
+        assert 'canary' not in str(error.value)
+    secret.chmod(0o644)
+    with pytest.raises(ProvisioningError):
+        read_password(secret)
+
+
+def test_creation_has_no_plaintext_password_argument():
+    result = command(['--help'])
+    assert '--password-file' in result.stdout
+    assert '--password ' not in result.stdout

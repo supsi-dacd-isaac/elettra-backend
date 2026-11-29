@@ -11,7 +11,7 @@ from app.core.supervision_config import SupervisionSettings
 from app.services.supervision_privacy import event_metadata, saved_json
 
 
-@pytest.mark.parametrize('action', ['auth.session_revoked', 'account.role_changed', 'auth.authorization_denied', 'simulation.submitted',
+@pytest.mark.parametrize('action', ['auth.session_revoked', 'account.created', 'account.agency_changed', 'account.role_changed', 'auth.authorization_denied', 'simulation.submitted',
                                    'simulation.failed', 'supervision.detail_viewed', 'work.updated'])
 def test_malformed_legacy_metadata_is_filtered_without_crashing_or_echoing_it(action):
     metadata = {'reason': [], 'role': {}, 'previous_role': [], 'section': {}, 'status': [], 'dimension': {},
@@ -48,3 +48,18 @@ def test_saved_json_removes_private_data_links_diagnostics_and_nonfinite_values_
 def test_retention_policy_rejects_invalid_or_unknown_configuration(field, value):
     with pytest.raises(ValidationError):
         SupervisionSettings(**{field: value})
+
+
+def test_operator_transition_metadata_exposes_typed_history_without_credentials_or_free_text():
+    agency = str(uuid4())
+    metadata = {'previous_role': 'analyst', 'role': 'supervisor', 'previous_agency_id': agency,
+                'previous_agency_name': 'Historical agency', 'agency_id': None, 'agency_name': None,
+                'preserved_resources': 8, 'revoked_sessions': 2, 'reason': 'private-reason-canary',
+                'operator_db_role': 'private-operator-canary', 'password_hash': 'private-hash-canary'}
+    for action in ('account.role_changed', 'account.agency_changed'):
+        result = event_metadata(action, metadata)
+        assert result['previous_agency_id'] == agency and result['agency_id'] is None
+        assert result['preserved_resources'] == 8
+        assert 'canary' not in json.dumps(result)
+    assert event_metadata('account.created', {'role': 'supervisor', 'reason': 'private'}) == {'role': 'supervisor'}
+    assert event_metadata('account.agency_changed', {'previous_agency_id': 'invalid', 'previous_agency_name': 'hidden'}) == {}

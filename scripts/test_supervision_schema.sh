@@ -15,24 +15,29 @@ case "${1:-}" in
   --work) task_tests+=(tests/test_work_audit_pg.py tests/test_work_audit_http_pg.py) ;;
   --authorization) task_tests+=(tests/test_supervisor_authorization.py tests/test_supervisor_provisioning_pg.py tests/test_supervisor_cli.py tests/auth/test_role_authorization_contract.py) ;;
   --sessions) task_tests+=(tests/test_supervisor_authorization.py tests/test_supervisor_provisioning_pg.py tests/test_supervisor_cli.py tests/auth/test_role_authorization_contract.py tests/test_auth_sessions_pg.py tests/test_security_audit.py) ;;
+  --global-provisioning) task_tests+=(tests/test_global_supervisor_provisioning_pg.py tests/test_supervisor_provisioning_pg.py tests/test_supervisor_cli.py tests/test_supervision_privacy.py tests/test_auth_sessions_pg.py) ;;
   --global-auth) task_tests+=(tests/test_global_supervisor_identity.py tests/test_global_supervisor_auth_pg.py tests/test_auth_sessions_pg.py tests/test_supervisor_authorization.py tests/test_security_audit.py) ;;
   --global) task_tests+=(tests/test_global_supervisor_schema_pg.py tests/test_global_supervisor_copy.py tests/test_docker_context.py) ;;
   --cleanup) task_tests+=(tests/test_supervision_cleanup_pg.py tests/test_supervision_cleanup_cli.py tests/test_supervision_history_coverage.py) ;;
-  *) echo 'Usage: test_supervision_schema.sh [--authorization|--sessions|--work|--api|--cleanup|--global|--global-auth]' >&2; exit 1 ;;
+  *) echo 'Usage: test_supervision_schema.sh [--authorization|--sessions|--work|--api|--cleanup|--global|--global-auth|--global-provisioning]' >&2; exit 1 ;;
 esac
 if [[ "$#" -gt 1 ]]; then echo 'Only one fixed test mode is accepted.' >&2; exit 1; fi
 case "$task_image" in
   postgres:16-alpine|postgres:18-alpine) ;;
   *) echo 'Use cached postgres:16-alpine or postgres:18-alpine for schema tests.' >&2; exit 1 ;;
 esac
-cleanup() { docker rm -f "$task_container" >/dev/null 2>&1 || true; }
+cleanup() {
+  task_exit=$?
+  if [[ "$task_exit" -ne 0 ]]; then docker logs "$task_container" >&2 || true; fi
+  docker rm -f "$task_container" >/dev/null 2>&1 || true
+}
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
 docker run -d --rm --pull=never --name "$task_container" \
   --cpuset-cpus="$task_cpus" \
-  --tmpfs /var/lib/postgresql:rw,nosuid,nodev,size=256m \
+  --tmpfs /var/lib/postgresql:rw,nosuid,nodev,size=512m \
   -p 127.0.0.1::5432 \
   -e POSTGRES_USER=supervision_tests -e POSTGRES_PASSWORD=local-supervision-tests \
   -e POSTGRES_DB=elettra_supervision_tests "$task_image" >/dev/null

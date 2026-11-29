@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 import traceback
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import asyncpg
 
@@ -57,7 +57,7 @@ def require_owned_target(inspected, run_id):
     return int(bindings[0]['HostPort'])
 
 
-async def compare(port, password, output):
+async def compare(port, password, output, convert_user=None):
     migration_sql = (ROOT/'db/migrations/016_global_supervisor_storage.sql').read_text()
     c = await asyncpg.connect(host='127.0.0.1', port=port, user='copy_owner', password=password, database=DATABASE)
     try:
@@ -89,6 +89,17 @@ async def compare(port, password, output):
                 'deployment_database_modified':False}
         (output/'verification.json').write_text(json.dumps(report,indent=2)+'\n')
         print(json.dumps(report), flush=True)
+        if convert_user is not None:
+            from sqlalchemy.engine import URL
+            from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+            from test_support.supervisor_transition_preservation import prove_conversion
+            engine = create_async_engine(URL.create('postgresql+asyncpg', username='copy_owner',
+                password=password, host='127.0.0.1', port=port, database=DATABASE), echo=False)
+            try:
+                result = await prove_conversion(c, async_sessionmaker(engine, expire_on_commit=False), convert_user, output)
+                print(json.dumps(result), flush=True)
+            finally:
+                await engine.dispose()
     finally:
         await c.close()
 
@@ -98,9 +109,11 @@ def main():
     parser.add_argument('--backup', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--postgres-image', choices=['postgres:16-alpine','postgres:18-alpine'], default='postgres:18-alpine')
+    parser.add_argument('--convert-user', type=UUID, help='Also prove the operator conversion of this exact user in the isolated copy only.')
     args=parser.parse_args()
     if not args.backup.is_file(): parser.error('An existing protected PostgreSQL custom backup is required.')
     args.output.mkdir(parents=True,mode=0o700,exist_ok=False)
+    os.umask(0o077)
     cpus=','.join(map(str,sorted(os.sched_getaffinity(0))[:8])); os.sched_setaffinity(0,{int(c) for c in cpus.split(',')})
     def interrupted(_signal, _frame):
         raise KeyboardInterrupt
@@ -115,7 +128,7 @@ def main():
                  '-p','127.0.0.1::5432','-v',volume+':'+postgres_data_path(args.postgres_image),
                  '-e','POSTGRES_USER=copy_owner','-e','POSTGRES_PASSWORD='+password,'-e','POSTGRES_DB='+DATABASE,args.postgres_image]);
         for _ in range(100):
-            result=subprocess.run(['docker','exec',name,'pg_isready','-U','copy_owner','-d',DATABASE],capture_output=True)
+            result=subprocess.run(['docker','exec',name,'pg_isready','-h','127.0.0.1','-U','copy_owner','-d',DATABASE],capture_output=True)
             if result.returncode==0: break
             time.sleep(.1)
         else: raise RuntimeError('Isolated PostgreSQL did not start.')
@@ -126,7 +139,7 @@ def main():
         with args.backup.open('rb') as backup, (args.output/'restore.log').open('wb') as log:
             result=subprocess.run(['docker','exec','-i',name,'pg_restore','--exit-on-error','--no-owner','--no-acl','-U','copy_owner','-d',DATABASE],stdin=backup,stdout=log,stderr=log)
         if result.returncode: raise RuntimeError('Backup restore failed; inspect protected restore.log. No migration was applied.')
-        asyncio.run(compare(port,password,args.output))
+        asyncio.run(compare(port,password,args.output,args.convert_user))
     except Exception:
         # Driver/CHECK errors can contain private row values. Keep diagnostics
         # only in the newly owned protected evidence directory.

@@ -23,7 +23,7 @@ async def prepare():
     import asyncpg
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from app.core.auth import get_password_hash
-    from app.services.supervisor_provisioning import activate_session_auth, set_supervisor_role
+    from app.services.supervisor_provisioning import activate_session_auth
 
     c = await asyncpg.connect(DATABASE_URL)
     try:
@@ -85,7 +85,10 @@ async def prepare():
         try:
             sessions = async_sessionmaker(engine, expire_on_commit=False)
             await activate_session_auth(sessions)
-            await set_supervisor_role(sessions, user_id=UUID(users['supervisor']['id']), role='supervisor', reason='Disposable integration fixture')
+            # This paired-UI baseline exercises the still-supported affiliated
+            # supervisor. Global UI integration is the separate follow-up step 6;
+            # operator/global authentication tests exercise the new identities.
+            await c.execute("UPDATE public.users SET role='supervisor' WHERE id=$1", UUID(users['supervisor']['id']))
         finally:
             await engine.dispose()
         fixture = dict(run_id=RUN_ID, users=users, agencies={k: str(v) for k, v in agencies.items()}, ids={k: str(v) for k, v in ids.items()}, canary=CANARY)

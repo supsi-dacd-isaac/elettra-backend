@@ -1,10 +1,14 @@
 # Supervisor authorization and operator provisioning (step 3)
 
-The accepted [agency-independent follow-up](global-supervisor-contract.md) replaces
-the affiliation requirement described here after its remaining steps are
-implemented. The current operator command still requires an affiliated target;
-new global creation/conversion and explicit-agency demotion are pending. This
-contract update does not promote, demote or detach an existing account.
+The agency-independent follow-up updates the operator workflow in
+[global-supervisor provisioning (follow-up step 4)](global-supervisor-provisioning.md).
+Use that document for the current branch. The earlier affiliated baseline below
+remains deployment history until the coordinated cutover.
+
+The accepted [agency-independent follow-up](global-supervisor-contract.md) adds
+global creation/conversion and explicit-agency demotion in the current branch.
+The deployed local baseline remains affiliated until step 8. Repository changes
+and tests do not convert a deployed account.
 
 Step 3 implemented the authorization part of the
 [supervision contract](supervision-contract.md), on top of
@@ -84,45 +88,11 @@ It does not retrofit historical sessions, record logins or update last-seen time
 
 ## Operator command
 
-The CLI uses an explicit `SUPERVISION_OPERATOR_DATABASE_URL` environment variable.
-It never falls back to application credentials or loads application `.env`
-configuration. Both the current and authenticated database identities must be
-the migration owner (or a member of the owning roles) for users and audit events.
-The restricted application login fails this check, even if it can update ordinary
-user rows. The command exposes no HTTP route and grants no database memberships.
-
-After the later session-auth activation, with operator credentials supplied
-securely in the environment:
-
-```bash
-python -m scripts.manage_supervisor \
-  --user-id '<existing-user-uuid>' --role supervisor \
-  --reason 'Approved cross-agency supervision'
-
-# Remove supervision, assigning an ordinary role explicitly:
-python -m scripts.manage_supervisor \
-  --user-id '<existing-user-uuid>' --role analyst \
-  --reason 'Supervision assignment completed'
-```
-
-The target is an exact UUID with a valid existing agency. A reason of 1–300
-printable characters is required and visible in the audit register; it must not
-contain credentials. The command grants/removes supervision, not arbitrary
-ordinary-to-ordinary role management. Repeating an already-applied role is a
-no-op, with `changed: false`, without duplicate events or session changes.
-
-One transaction locks activation state and target account, changes the role,
-revokes all not-yet-ended sessions, inserts `account.role_changed` and one
-`auth.session_revoked` per affected session, then commits. Audit events preserve
-the target/agency context, previous/new role, operator database identity, reason
-and operation UUID. No system actor is misrepresented as a logged-in person.
-Event insertion failure rolls back the role and revocations; concurrent calls
-serialize. An acknowledged success prints JSON with the target, transition,
-operation UUID and revoked-session count, never the DSN or audit reason. Exit
-codes are 0 for acknowledged success/no-op, 2 for arguments/prerequisites, 1 for
-unacknowledged database/runtime failures. Check the actual role/events after an
-unacknowledged commit before retrying; do not assume a network error proves a
-rollback. Driver exceptions and credentials are not echoed.
+The current command and its creation/promotion/conversion/demotion interface are
+documented in [global-supervisor provisioning](global-supervisor-provisioning.md).
+That document replaces the earlier mandatory-affiliation command, including its
+transaction/provenance behavior, maintenance-window prerequisites, credential
+separation, explicit demotion agency, CLI output and failure semantics.
 
 ## Isolated verification
 

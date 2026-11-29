@@ -2,9 +2,10 @@
 
 Accepted on 2026-11-29. This is step 1 of the eight-step follow-up to the
 implemented CAPTCHA/supervision work. Step 1 changes documentation only.
-Steps 2–3 add [storage preparation](global-supervisor-schema.md) and
-[global authentication/audit](global-supervisor-auth.md). Steps 4–8, including
-operator conversion, monitoring/UI completion and final enforcement, remain pending.
+Steps 2–4 add [storage preparation](global-supervisor-schema.md) and
+[global authentication/audit](global-supervisor-auth.md) and
+[operator provisioning/conversion](global-supervisor-provisioning.md). Steps 5–8,
+including monitoring/UI completion and final enforcement, remain pending.
 Both repositories remain on `codex/captcha-monitoring-supervisor`.
 
 This contract replaces the mandatory supervisor affiliation in the

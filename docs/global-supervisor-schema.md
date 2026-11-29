@@ -6,7 +6,8 @@ Migration `016_global_supervisor_storage.sql` is an expansion: it changes no
 existing row, affiliation, role, session status, saved result or historical event.
 No deployment database is migrated by repository tests.
 [Global authentication/audit](global-supervisor-auth.md) is now implemented in
-step 3; operator conversion, API presentation and frontend remain steps 4–6.
+step 3 and [operator conversion](global-supervisor-provisioning.md) in step 4;
+API presentation and frontend remain steps 5–6.
 
 ## Prepare, convert, enforce
 
@@ -17,7 +18,7 @@ invalidating an existing affiliated supervisor or its saved-work attribution.
 | --- | --- | --- | --- |
 | Existing schema 015 | Valid agency required | Valid agency required | Current local deployment |
 | Expansion 016 | Valid agency required | Null or existing valid affiliation | Isolated migration/copy checks in step 2 |
-| Coordinated conversion | Valid agency required | Operator captures legacy provenance, clears affiliation and revokes affected sessions atomically | Later operator workflow/cutover |
+| Coordinated conversion | Valid agency required | Operator captures legacy provenance, clears affiliation and revokes affected sessions atomically | Implemented operator workflow; local cutover remains step 8 |
 | Final constraint | Valid agency required | Null affiliation required | Explicit owner-only cutover after conversion |
 
 The final target remains a global supervisor with no affiliation. Expansion does
@@ -164,7 +165,7 @@ provenance backfill or data deletion; reruns preserve all rows. Ordinary users
 still require valid agencies. Missing/wrong acknowledgement and application
 credentials and a missing storage expansion are refused. This command is not
 executed against a deployment as
-part of step 2. Final enforcement cannot replace the future operator workflow's
+part of step 2. Final enforcement cannot replace the audited operator workflow's
 mandatory atomic audit, provenance capture and session revocation.
 
 ## Verification recorded on 2026-11-29
