@@ -7,15 +7,18 @@ Steps 2–6 add [storage preparation](global-supervisor-schema.md) and
 [operator provisioning/conversion](global-supervisor-provisioning.md) and
 [global monitoring](global-supervisor-monitoring.md), with the
 [paired frontend](global-supervisor-frontend.md) in step 6. Step 7 supplies the
-[final verification gate](global-supervisor-verification.md); coordinated local
-cutover/enforcement remains step 8.
+[final verification gate](global-supervisor-verification.md); the coordinated
+[local cutover/enforcement](global-supervisor-cutover.md) is completed in step 8.
 Both repositories remain on `codex/captcha-monitoring-supervisor`.
 
 This contract replaces the mandatory supervisor affiliation in the
 [original contract](supervision-contract.md#2-permissions-and-provisioning).
-The local deployment still requires an agency for every user and login session;
-no deployment migration/conversion has been performed by these follow-up commits. Existing operational commands and migration 013–015 documentation describe that implementation until their later
-updates. The combined release must include this follow-up and its verification.
+The local deployment now uses schema 016 and its validated final constraint:
+supervisors have no current agency, while ordinary users retain valid agencies.
+Existing migration 013–015/activation documentation describes the earlier
+baseline; use the step-8 runbook for an already activated installation. The
+combined release must include this follow-up and its verification; publication,
+staging and production have not been performed by the local cutover.
 
 ## Identity and permission invariants
 
@@ -226,5 +229,6 @@ lost. No release version, tag, publication or environment update occurs in step 
 Completing step 1 leaves SQL, application code, live accounts, sessions and DB
 contents unchanged. Step 2 prepares storage without changing any existing row, and step 3 supports
 global authentication without converting accounts. Steps 4–7 supply the operator,
-monitoring, frontend and final verification; local cutover remains step 8. The release remains the combined
+monitoring, frontend and final verification; step 8 completes the local cutover.
+All eight follow-up steps are complete locally. The release remains the combined
 CAPTCHA/supervision release, with publication/staging/production handled later.

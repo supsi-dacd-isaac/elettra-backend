@@ -4,9 +4,11 @@ This step implements direct creation, ordinary-account promotion, conversion of
 an affiliated supervisor, and explicit demotion on
 `codex/captcha-monitoring-supervisor`. It builds on [storage 016](global-supervisor-schema.md)
 and [global authentication](global-supervisor-auth.md). It changes no deployed
-schema or account. [Monitoring/provenance presentation](global-supervisor-monitoring.md)
-follows in step 5; frontend completion, release gates and the local cutover remain
-steps 6–8.
+schema or account in the step-4 implementation commit.
+[Monitoring/provenance](global-supervisor-monitoring.md) and the
+[frontend](global-supervisor-frontend.md) are implemented in steps 5–6. Later
+[verification](global-supervisor-verification.md) and the
+[coordinated cutover](global-supervisor-cutover.md) record operational status.
 
 ## Preconditions and credentials
 

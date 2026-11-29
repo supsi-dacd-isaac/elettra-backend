@@ -5,8 +5,10 @@ This implements the monitoring/read side of the
 `codex/captcha-monitoring-supervisor`, after [operator provisioning](global-supervisor-provisioning.md).
 The thirteen existing supervisor-only GET routes remain unchanged. This step
 applies no migration, converts no deployed account and restarts no serving app.
-[Frontend identity/cache/presentation](global-supervisor-frontend.md) follows in step 6; final regression gates are step 7,
-and the coordinated local cutover remains step 8.
+[Frontend identity/cache/presentation](global-supervisor-frontend.md) is implemented
+in step 6. See the [final regression gate](global-supervisor-verification.md) and
+[coordinated local cutover](global-supervisor-cutover.md) for later verification
+and operational status.
 
 ## Identities and immutable snapshots
 

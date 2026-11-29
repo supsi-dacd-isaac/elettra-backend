@@ -6,11 +6,13 @@ prepare [storage 016](global-supervisor-schema.md) and support
 [global authentication/audit](global-supervisor-auth.md), and implement
 [operator provisioning](global-supervisor-provisioning.md) and
 [global monitoring](global-supervisor-monitoring.md), with the
-[paired frontend](global-supervisor-frontend.md). Final regression gates and
-coordinated deployment remain pending.
-The procedure below describes the current agency-affiliated baseline. Its final
-update and the follow-up whole-database restored-copy gate are required before
-using it for the global-supervisor cutover.
+[paired frontend](global-supervisor-frontend.md). The
+[final regression/data gate](global-supervisor-verification.md) and
+[coordinated local cutover](global-supervisor-cutover.md) are complete. Staging,
+production and release publication remain pending.
+The activation procedure below describes the original agency-affiliated baseline.
+For the global-supervisor follow-up, use the step-8 runbook instead; preserve an
+existing activation boundary and do not reactivate or rotate keys.
 
 Implementation points 1–11 prepare one release containing both features.
 Version selection, tagging, image publication, staging and production are later,

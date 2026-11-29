@@ -7,8 +7,11 @@ existing row, affiliation, role, session status, saved result or historical even
 No deployment database is migrated by repository tests.
 [Global authentication/audit](global-supervisor-auth.md) is now implemented in
 step 3 and [operator conversion](global-supervisor-provisioning.md) in step 4;
-[Monitoring presentation](global-supervisor-monitoring.md) follows in step 5;
-frontend completion remains step 6.
+[monitoring](global-supervisor-monitoring.md) and the
+[frontend](global-supervisor-frontend.md) are implemented in steps 5–6.
+The [final verification](global-supervisor-verification.md) and
+[coordinated local cutover](global-supervisor-cutover.md) record the later gates
+and operational state.
 
 ## Prepare, convert, enforce
 
@@ -17,9 +20,9 @@ invalidating an existing affiliated supervisor or its saved-work attribution.
 
 | Phase | Ordinary accounts | Supervisor accounts | Execution |
 | --- | --- | --- | --- |
-| Existing schema 015 | Valid agency required | Valid agency required | Current local deployment |
+| Existing schema 015 | Valid agency required | Valid agency required | Deployment before the follow-up cutover |
 | Expansion 016 | Valid agency required | Null or existing valid affiliation | Isolated migration/copy checks in step 2 |
-| Coordinated conversion | Valid agency required | Operator captures legacy provenance, clears affiliation and revokes affected sessions atomically | Implemented operator workflow; local cutover remains step 8 |
+| Coordinated conversion | Valid agency required | Operator captures legacy provenance, clears affiliation and revokes affected sessions atomically | Audited operator workflow in the coordinated step-8 procedure |
 | Final constraint | Valid agency required | Null affiliation required | Explicit owner-only cutover after conversion |
 
 The final target remains a global supervisor with no affiliation. Expansion does

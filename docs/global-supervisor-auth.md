@@ -3,10 +3,12 @@
 Step 3 implements authentication/account/audit support for the
 [agency-independent supervisor contract](global-supervisor-contract.md), using
 [storage expansion 016](global-supervisor-schema.md). It changes no migration,
-existing database row or deployed account. [Operator conversion/provisioning](global-supervisor-provisioning.md) follows in
-step 4 and [monitoring presentation](global-supervisor-monitoring.md) in step 5;
-frontend completion remains step 6; the local
-cutover remains step 8.
+existing database row or deployed account in that implementation step.
+[Operator conversion/provisioning](global-supervisor-provisioning.md),
+[monitoring](global-supervisor-monitoring.md) and the
+[frontend](global-supervisor-frontend.md) are implemented in steps 4–6.
+See [final verification](global-supervisor-verification.md) and the
+[coordinated cutover](global-supervisor-cutover.md) for operational status.
 
 ## Current verified identity
 

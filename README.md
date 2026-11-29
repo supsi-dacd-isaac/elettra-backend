@@ -180,8 +180,9 @@ provisioning is transactional and audited. The agency-independent follow-up adds
 with preserved historical attribution and
 [global monitoring APIs](docs/global-supervisor-monitoring.md) with the
 [paired frontend](docs/global-supervisor-frontend.md) and the
-[final verification gate](docs/global-supervisor-verification.md); the coordinated
-local cutover is the next step. Work changes and simulation lifecycle
+[final verification gate](docs/global-supervisor-verification.md). The
+[coordinated local cutover](docs/global-supervisor-cutover.md) is complete.
+Work changes and simulation lifecycle
 events now commit with their business state, including background/restart paths;
 the dedicated inspection APIs expose saved data without computation.
 
@@ -236,15 +237,16 @@ See:
 ## Supervision operations
 
 The accepted [agency-independent supervisor contract](docs/global-supervisor-contract.md)
-defines the next update and its entire-database compatibility requirements.
+defines the implemented update and its entire-database compatibility requirements.
 Contract, [storage preparation](docs/global-supervisor-schema.md) and
 [global authentication/audit](docs/global-supervisor-auth.md) and
 [operator provisioning/conversion](docs/global-supervisor-provisioning.md) and
 [global monitoring](docs/global-supervisor-monitoring.md) and the
 [paired frontend](docs/global-supervisor-frontend.md) and
 [final verification](docs/global-supervisor-verification.md) are implemented;
-the current local runtime still uses agency-affiliated supervisors until the later
-paired migration/application cutover.
+the [local cutover](docs/global-supervisor-cutover.md) is complete on schema 016
+with the final global-supervisor constraint. Staging, production and the combined
+release remain separate, later operations.
 
 [Retention maintenance](docs/supervision-maintenance.md) uses a separate database
 identity and bounded, preview-first cleanup. The

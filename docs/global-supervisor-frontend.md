@@ -3,8 +3,9 @@
 The paired frontend now supports the global identity and monitoring contracts
 from [authentication](global-supervisor-auth.md), [operator provisioning](global-supervisor-provisioning.md)
 and [monitoring](global-supervisor-monitoring.md). Both repositories stay on
-`codex/captcha-monitoring-supervisor`. Final release regression gates and the
-coordinated local cutover remain steps 7–8; no deployed account/schema is changed.
+`codex/captcha-monitoring-supervisor`. Step 6 changed no deployed account/schema;
+the later [final regression gate](global-supervisor-verification.md) and
+[coordinated local cutover](global-supervisor-cutover.md) record steps 7–8.
 
 Frontend behavior is documented in its
 `docs/technical/global-supervisor.md`. Verified canonical null affiliation is
@@ -50,6 +51,7 @@ network-interface notifications interrupting Chromium imports.
 
 Whole-backup/schema/conversion evidence from earlier steps remains applicable:
 migration 016 and existing business storage are untouched. The operating local
-installation remains on schema 015 with its affiliated supervisor until step 8.
+installation was still on schema 015 with its affiliated supervisor at the end of
+step 6; the step-8 cutover document records the subsequent local state.
 Final frontend suite counts and paired commit IDs are recorded in the repositories'
 step-6 verification evidence; this commit does not deploy or publish a release.
