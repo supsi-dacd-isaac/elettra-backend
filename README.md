@@ -178,8 +178,9 @@ documented one-way operator activation before starting this revision. Operator
 provisioning is transactional and audited. The agency-independent follow-up adds
 [global-supervisor creation/conversion](docs/global-supervisor-provisioning.md),
 with preserved historical attribution and
-[global monitoring APIs](docs/global-supervisor-monitoring.md); frontend completion
-remains the next step. Work changes and simulation lifecycle
+[global monitoring APIs](docs/global-supervisor-monitoring.md) with the
+[paired frontend](docs/global-supervisor-frontend.md); final verification and
+coordinated local cutover remain the next steps. Work changes and simulation lifecycle
 events now commit with their business state, including background/restart paths;
 the dedicated inspection APIs expose saved data without computation.
 
@@ -238,7 +239,8 @@ defines the next update and its entire-database compatibility requirements.
 Contract, [storage preparation](docs/global-supervisor-schema.md) and
 [global authentication/audit](docs/global-supervisor-auth.md) and
 [operator provisioning/conversion](docs/global-supervisor-provisioning.md) and
-[global monitoring](docs/global-supervisor-monitoring.md) are implemented;
+[global monitoring](docs/global-supervisor-monitoring.md) and the
+[paired frontend](docs/global-supervisor-frontend.md) are implemented;
 the current local runtime still uses agency-affiliated supervisors until the later
 paired migration/application cutover.
 

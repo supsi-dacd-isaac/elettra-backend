@@ -23,7 +23,7 @@ async def prepare():
     import asyncpg
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
     from app.core.auth import get_password_hash
-    from app.services.supervisor_provisioning import activate_session_auth
+    from app.services.supervisor_provisioning import activate_session_auth, set_supervisor_role
 
     c = await asyncpg.connect(DATABASE_URL)
     try:
@@ -39,7 +39,7 @@ async def prepare():
             uid, email = uuid4(), name + '@integration.example.com'
             await c.execute("INSERT INTO users(id,company_id,email,full_name,password_hash,role) VALUES($1,$2,$3,$4,$5,$6)",
                             uid, agencies[agency], email, 'Integration ' + name, get_password_hash(PASSWORD), role)
-            users[name] = dict(id=str(uid), email=email, password=PASSWORD, agency_id=str(agencies[agency]))
+            users[name] = dict(id=str(uid), email=email, password=PASSWORD, role=role, agency_id=str(agencies[agency]))
         owner = UUID(users['owner']['id'])
         ids = {name: uuid4() for name in ('model', 'bus', 'shift', 'stop', 'depot', 'route', 'trip', 'aux',
                                         'prediction', 'pending', 'optimization', 'analysis', 'event', 'deleted')}
@@ -85,10 +85,15 @@ async def prepare():
         try:
             sessions = async_sessionmaker(engine, expire_on_commit=False)
             await activate_session_auth(sessions)
-            # This paired-UI baseline exercises the still-supported affiliated
-            # supervisor. Global UI integration is the separate follow-up step 6;
-            # operator/global authentication tests exercise the new identities.
-            await c.execute("UPDATE public.users SET role='supervisor' WHERE id=$1", UUID(users['supervisor']['id']))
+            # Saved legacy work exists before promotion; the real operator
+            # captures its agency without changing the saved analysis payload.
+            ids['supervisor_analysis'] = uuid4()
+            await c.execute("INSERT INTO yearly_analysis(id,name,features) VALUES($1,'Supervisor historical annual',$2)",
+                ids['supervisor_analysis'], json.dumps({'_owner_user_id': users['supervisor']['id'],
+                    'legacy_parameters': {'original': [1, None, 'retained']}, 'results': {'energy': 42}}))
+            await set_supervisor_role(sessions, user_id=UUID(users['supervisor']['id']), role='supervisor',
+                                      reason='Disposable global UI integration fixture')
+            users['supervisor'].update(role='supervisor', agency_id=None)
         finally:
             await engine.dispose()
         fixture = dict(run_id=RUN_ID, users=users, agencies={k: str(v) for k, v in agencies.items()}, ids={k: str(v) for k, v in ids.items()}, canary=CANARY)

@@ -208,15 +208,20 @@ for attempt in range(100):
         command([*self.python_args(api, env)[:2], '-d', *self.python_args(api, env)[2:],
                  '-m', 'uvicorn', 'test_support.integration_live:app', '--host', '0.0.0.0', '--port', '8000'])
         identity = self.published_url(8000) + '/api/v1/__integration__/identity'
-        for attempt in range(100):
+        # Cold scientific-module imports can exceed ten seconds under the
+        # shared eight-core browser budget. Keep a bounded readiness deadline.
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
             try:
                 with urlopen(identity, timeout=1) as response:
                     assert json.load(response)['run_id'] == self.run_id
                 break
             except (OSError, AssertionError):
-                if attempt == 99:
-                    raise RuntimeError('Disposable API startup failed; see api.log') from None
                 time.sleep(.1)
+        else:
+            state = command(['docker', 'inspect', api, '--format', '{{json .State}}'], check=False)
+            (self.output / 'api-startup-state.json').write_bytes(state.stdout)
+            raise RuntimeError('Disposable API startup failed; see api.log and api-startup-state.json') from None
         dist = self.stage / 'frontend-dist'
         with (self.output / 'frontend-build.log').open('wb') as log:
             result = command(['npm', '--prefix', frontend, 'run', 'build:local', '--', '--outDir', dist, '--emptyOutDir'], output=log, check=False)
