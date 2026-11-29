@@ -4,6 +4,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
+from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -44,7 +45,7 @@ async def get_reader(request: Request, user=Depends(require_supervisor), auth_db
                                        endpoint_templates=(route.path for route in request.app.routes if hasattr(route, 'path')))
             await reader.initialize()
             yield reader
-        except SQLAlchemyError:
+        except (SQLAlchemyError, ValidationError):
             raise unavailable() from None
 
 

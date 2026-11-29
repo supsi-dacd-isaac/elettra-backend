@@ -82,7 +82,7 @@ async def _preserve_attribution(session, user_id, operation_id):
     table = SupervisionAgencyProvenance.__table__
     count = 0
     for kind in WORK_MODELS:
-        ctx = work_context(kind)
+        ctx = work_context(kind, include_provenance=False)
         # Removing one agency from conflicting evidence could falsely turn an
         # unknown context into a consistent one. This table stores consistent
         # provenance only: refuse that conversion instead of guessing/backfilling.

@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from app.models import (
     Buses, BusesModels, Depots, ElevationProfileJobs, GtfsAgencies, GtfsRoutes,
     GtfsTrips, OptimizationRuns, PredictionRuns, Shifts, ShiftsStructures,
-    TripPredictions, Users, YearlyAnalysis,
+    SupervisionAgencyProvenance, TripPredictions, Users, YearlyAnalysis,
 )
 
 
@@ -45,7 +45,7 @@ def _optimization_links(kind):
 
 
 @lru_cache(maxsize=None)
-def work_context(kind):
+def work_context(kind, *, include_provenance=True):
     """One row per resource, with conservative consistent-evidence attribution."""
     model = WORK_MODELS[kind]
     uid_null = cast(null(), Uuid)
@@ -134,13 +134,31 @@ def work_context(kind):
     consistent = and_(~owner_conflict, ~agency_conflict, ~invalid, agency_stats.c.n == 1)
     recorded_id = getattr(model, 'agency_id_at_creation', uid_null)
     recorded_name = getattr(model, 'agency_name_at_creation', cast(null(), String))
-    agency_id = case((recorded_id.is_not(None), recorded_id), (consistent, agency_stats.c.agency), else_=uid_null)
-    agency_name = case((recorded_id.is_not(None), recorded_name), (consistent, GtfsAgencies.agency_name), else_=None)
-    source = case((recorded_id.is_not(None), 'recorded'), (consistent, 'derived_current'), else_='unknown')
+    # Immutable transition evidence is historical, not today's affiliation or
+    # an invented creation snapshot. No live agency/user join is needed to read it.
+    provenance = SupervisionAgencyProvenance.__table__.alias('provenance_' + kind.replace('-', '_'))
+    preserved = provenance.c.resource_id.is_not(None) if include_provenance else false()
+    id_choices = [(recorded_id.is_not(None), recorded_id)]
+    name_choices = [(recorded_id.is_not(None), recorded_name)]
+    source_choices = [(recorded_id.is_not(None), 'recorded')]
+    if include_provenance:
+        id_choices.append((preserved, provenance.c.agency_id))
+        name_choices.append((preserved, provenance.c.agency_name))
+        source_choices.append((preserved, 'preserved_before_global_scope'))
+    agency_id = case(*id_choices, (consistent, agency_stats.c.agency), else_=uid_null)
+    agency_name = case(*name_choices, (consistent, GtfsAgencies.agency_name), else_=None)
+    source = case(*source_choices, (consistent, 'derived_current'), else_='unknown')
+    provenance_data = case((preserved, cast(func.jsonb_build_object(
+        'owner_user_id', provenance.c.owner_user_id, 'agency_id', provenance.c.agency_id,
+        'agency_name', provenance.c.agency_name, 'operation_id', provenance.c.operation_id,
+        'captured_at', provenance.c.captured_at, 'basis', provenance.c.basis), JSONB)), else_=cast(null(), JSONB)) if include_provenance else cast(null(), JSONB)
+    provenance_owner_mismatch = and_(preserved, ~owner_conflict, ~invalid, owner_stats.c.owner.is_not(None),
+                                    owner_stats.c.owner != provenance.c.owner_user_id) if include_provenance else false()
     name = getattr(model, 'name', getattr(model, 'trip_short_name', getattr(model, 'route_short_name', literal(None))))
     query = select(model.id, literal(kind).label('kind'), name.label('name'),
                    case((and_(~owner_conflict, ~invalid), owner_stats.c.owner), else_=uid_null).label('owner_user_id'),
                    agency_id.label('agency_id'), agency_name.label('agency_name'), source.label('agency_context_source'),
+                   provenance_data.label('agency_provenance'), provenance_owner_mismatch.label('provenance_owner_mismatch'),
                    owner_conflict.label('owner_conflict'), agency_conflict.label('agency_conflict'), invalid.label('invalid_owner'),
                    (false() if kind == 'gtfs-routes' else func.coalesce(owner_stats.c.n, 0) == 0).label('owner_missing'),
                    getattr(model, 'created_at', cast(null(), model_created_type())).label('created_at'),
@@ -155,6 +173,8 @@ def work_context(kind):
                     if kind == 'analysis' else false()).label('result_available'))
     query = query.select_from(model).outerjoin(owner_stats, owner_stats.c.id == model.id)
     query = query.outerjoin(agency_stats, agency_stats.c.id == model.id).outerjoin(GtfsAgencies, GtfsAgencies.id == agency_stats.c.agency)
+    if include_provenance:
+        query = query.outerjoin(provenance, and_(provenance.c.resource_kind == kind, provenance.c.resource_id == model.id))
     if kind == 'auxiliary-trips':
         query = query.where(GtfsTrips.status != 'gtfs')
     return query.cte('ctx_' + kind.replace('-', '_'))

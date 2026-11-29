@@ -4,12 +4,13 @@ from datetime import datetime
 from typing import Any, Generic, Literal, TypeVar
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
+from app.core.supervision_definitions import STORED_ROLES
 from app.schemas.pagination import ALLOWED_PAGE_SIZES, DEFAULT_PAGE_SIZE, PaginatedResponse
 
 
-ContextSource = Literal['recorded', 'derived_current', 'unknown']
+ContextSource = Literal['recorded', 'preserved_before_global_scope', 'derived_current', 'unknown']
 RunKind = Literal['prediction', 'optimization']
 ResourceKind = Literal['bus-models', 'buses', 'depots', 'shifts', 'auxiliary-trips', 'gtfs-routes']
 WorkKind = RunKind | ResourceKind | Literal['analysis']
@@ -117,17 +118,41 @@ class AgencyContext(BaseModel):
     integrity_warnings: list[str] = Field(default_factory=list)
 
 
+class AgencyProvenance(BaseModel):
+    owner_user_id: UUID
+    agency_id: UUID
+    agency_name: str
+    operation_id: UUID
+    captured_at: AwareDatetime
+    basis: Literal['owner_affiliation_before_global_scope']
+
+
 class UserSummary(BaseModel):
     id: UUID
     email: str
     full_name: str
     role: str
-    agency_id: UUID
-    agency_name: str
+    agency_id: UUID | None
+    agency_name: str | None
     created_at: datetime
     last_successful_login_at: datetime | None
     last_seen_at: datetime | None
     valid_session_count: int
+
+    @model_validator(mode='after')
+    def valid_agency(self):
+        if self.role not in STORED_ROLES:
+            raise ValueError('Unknown identity role.')
+        if self.role == 'supervisor' and self.agency_id is self.agency_name is None:
+            return self
+        if self.agency_id is None or not self.agency_name or not self.agency_name.strip():
+            raise ValueError('An agency-affiliated identity requires a complete agency context.')
+        return self
+
+    @computed_field
+    @property
+    def agency_scope(self) -> Literal['agency', 'global']:
+        return 'global' if self.role == 'supervisor' and self.agency_id is None else 'agency'
 
 
 class UserDetail(UserSummary):
@@ -148,14 +173,30 @@ class AgencySummary(BaseModel):
 class SessionSummary(BaseModel):
     id: UUID
     user_id: UUID
-    agency_id_at_login: UUID
-    agency_name_at_login: str
+    agency_id_at_login: UUID | None
+    agency_name_at_login: str | None
+    role_at_login: str | None
     created_at: datetime
     expires_at: datetime
     last_seen_at: datetime
     ended_at: datetime | None
     end_reason: str | None
     status: Literal['valid', 'revoked', 'expired']
+
+    @model_validator(mode='after')
+    def valid_snapshot(self):
+        if self.role_at_login == 'supervisor':
+            if self.agency_id_at_login is self.agency_name_at_login is None:
+                return self
+        elif self.role_at_login is None or self.role_at_login in STORED_ROLES:
+            if self.agency_id_at_login is not None and self.agency_name_at_login and self.agency_name_at_login.strip():
+                return self
+        raise ValueError('Invalid login-time role/agency snapshot.')
+
+    @computed_field
+    @property
+    def agency_scope_at_login(self) -> Literal['agency', 'global']:
+        return 'global' if self.role_at_login == 'supervisor' else 'agency'
 
 
 class EventSummary(BaseModel):
@@ -182,6 +223,17 @@ class EventSummary(BaseModel):
     reason_code: str | None
     metadata: dict[str, Any]
 
+    @computed_field
+    @property
+    def actor_agency_scope(self) -> Literal['agency', 'global', 'unknown', 'not_applicable']:
+        if self.actor_kind != 'user':
+            return 'not_applicable'
+        if self.actor_agency_id is not None and self.actor_agency_name:
+            return 'agency'
+        if self.actor_role == 'supervisor' and self.actor_agency_id is self.actor_agency_name is None:
+            return 'global'
+        return 'unknown'
+
 
 class EventDetail(EventSummary):
     read_only: Literal[True] = True
@@ -189,6 +241,7 @@ class EventDetail(EventSummary):
 
 
 class WorkSummary(AgencyContext):
+    agency_provenance: AgencyProvenance | None = None
     id: UUID
     kind: WorkKind
     name: str | None
@@ -221,6 +274,7 @@ class WorkDetail(WorkSummary):
 
 
 class AgencyDistribution(BaseModel):
+    agency_scope: Literal['agency', 'global', 'unknown']
     agency_id: UUID | None
     agency_name: str | None
     current_users: int = 0

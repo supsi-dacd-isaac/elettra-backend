@@ -26,7 +26,7 @@ async def prove_conversion(connection, sessions, user_id, output):
     candidates = {}
     async with sessions() as session:
         for kind in WORK_MODELS:
-            ctx = work_context(kind)
+            ctx = work_context(kind, include_provenance=False)
             rows = (await session.execute(select(ctx.c.id, ctx.c.agency_id, ctx.c.agency_name).where(
                 ctx.c.owner_user_id == user_id, ctx.c.agency_context_source == 'derived_current'))).all()
             for rid, agency, name in rows:

@@ -7,7 +7,8 @@ existing row, affiliation, role, session status, saved result or historical even
 No deployment database is migrated by repository tests.
 [Global authentication/audit](global-supervisor-auth.md) is now implemented in
 step 3 and [operator conversion](global-supervisor-provisioning.md) in step 4;
-API presentation and frontend remain steps 5–6.
+[Monitoring presentation](global-supervisor-monitoring.md) follows in step 5;
+frontend completion remains step 6.
 
 ## Prepare, convert, enforce
 
@@ -66,8 +67,9 @@ This is evidence captured at an explicit operator transition, not a creation-tim
 snapshot. No migration or read populates it. The later workflow must capture only
 verified, consistent derivations, preserving their meaning without writing into
 immutable `agency_id_at_creation` fields or guessing missing historical context.
-API integration/provenance labeling is pending step 5; an empty table alone does
-not satisfy the contract's legacy-attribution acceptance gate.
+[API integration/provenance labeling](global-supervisor-monitoring.md) is implemented
+in step 5; an empty table alone does not satisfy the contract's legacy-attribution
+acceptance gate.
 
 There are no foreign keys to live users/agencies/resources: deletion or audit
 retention cannot erase the evidence needed to understand surviving saved work.

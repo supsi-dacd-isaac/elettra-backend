@@ -177,8 +177,9 @@ Configure a dedicated `AUDIT_HASH_KEY`/`AUDIT_HASH_KEY_VERSION` and perform the
 documented one-way operator activation before starting this revision. Operator
 provisioning is transactional and audited. The agency-independent follow-up adds
 [global-supervisor creation/conversion](docs/global-supervisor-provisioning.md),
-with preserved historical attribution; monitoring presentation and UI completion
-remain the following steps. Work changes and simulation lifecycle
+with preserved historical attribution and
+[global monitoring APIs](docs/global-supervisor-monitoring.md); frontend completion
+remains the next step. Work changes and simulation lifecycle
 events now commit with their business state, including background/restart paths;
 the dedicated inspection APIs expose saved data without computation.
 
@@ -236,7 +237,8 @@ The accepted [agency-independent supervisor contract](docs/global-supervisor-con
 defines the next update and its entire-database compatibility requirements.
 Contract, [storage preparation](docs/global-supervisor-schema.md) and
 [global authentication/audit](docs/global-supervisor-auth.md) and
-[operator provisioning/conversion](docs/global-supervisor-provisioning.md) are implemented;
+[operator provisioning/conversion](docs/global-supervisor-provisioning.md) and
+[global monitoring](docs/global-supervisor-monitoring.md) are implemented;
 the current local runtime still uses agency-affiliated supervisors until the later
 paired migration/application cutover.
 

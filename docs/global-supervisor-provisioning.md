@@ -4,8 +4,9 @@ This step implements direct creation, ordinary-account promotion, conversion of
 an affiliated supervisor, and explicit demotion on
 `codex/captcha-monitoring-supervisor`. It builds on [storage 016](global-supervisor-schema.md)
 and [global authentication](global-supervisor-auth.md). It changes no deployed
-schema or account. Monitoring/provenance presentation, frontend completion,
-release gates and the local cutover remain steps 5–8.
+schema or account. [Monitoring/provenance presentation](global-supervisor-monitoring.md)
+follows in step 5; frontend completion, release gates and the local cutover remain
+steps 6–8.
 
 ## Preconditions and credentials
 
@@ -114,7 +115,7 @@ or revocations. An existing provenance row is never updated or deleted, includin
 a later demotion/re-promotion; the original capture remains historical evidence
 independent of audit retention. No business payload or immutable
 `*_at_creation` field is backfilled. **Reading/filtering this provenance in the
-monitoring API remains step 5**; this commit does not claim completed global
+monitoring API is implemented in [step 5](global-supervisor-monitoring.md)**; this commit does not claim completed global
 monitoring or UI support.
 
 Success/no-op prints JSON with target/operation IDs, roles, previous/current

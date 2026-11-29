@@ -1,10 +1,10 @@
 # Global supervision API (step 6)
 
-The accepted [agency-independent follow-up](global-supervisor-contract.md#monitoring-api-and-frontend)
-requires global users/sessions to survive null agency joins and distinguishes
-global actor scope from unknown saved-work attribution. Its implementation is
-pending, including preservation of legacy attribution that depends on an owner's
-current affiliation. This documentation update does not change API responses.
+The [agency-independent monitoring follow-up](global-supervisor-monitoring.md)
+now includes global users/sessions, separate global-versus-unknown counts and
+preserved legacy work attribution. The new nullable fields and source are
+additive v1 response changes. Frontend presentation and local cutover remain
+follow-up steps 6 and 8; no deployed database is changed by this commit.
 
 The thirteen `GET /api/v1/supervision/...` routes in the
 [v1 contract](supervision-contract.md#6-supervision-api-v1) are implemented.
@@ -38,11 +38,14 @@ physical prediction/optimization rows. Multiple sessions do not multiply active
 users. Historical selections do not redefine current presence. Status counts
 describe selected current physical records; `other` preserves unknown legacy
 statuses. Deleted work contributes to retained events, not saved-record totals.
-Agency distribution can include unknown or historical agency buckets.
+Agency distribution includes explicit agency/global/unknown scope buckets,
+including historical agencies.
 
 ## Saved attribution and results
 
-Recorded agency snapshots take precedence and are never rewritten. Legacy
+Recorded agency snapshots take precedence and are never rewritten. Operator
+provenance follows with the explicit `preserved_before_global_scope` source and
+its captured metadata; it survives affiliation/agency changes. Otherwise legacy
 attribution uses current owners, private parents, GTFS links and saved run
 references. Consistent evidence is labelled `derived_current`; missing or
 conflicting evidence yields `unknown` and integrity warnings. Invalid UUID
@@ -63,7 +66,7 @@ children disappear. Required GTFS trip/stop data is read from local tables.
 Authentication/presence releases its transaction before a dedicated `REPEATABLE
 READ, READ ONLY` transaction starts. Counts and items share a snapshot; later
 pages are live views. PostgreSQL rejects accidental business writes. Each read
-statement has a five-second timeout; SQL failures return a redacted 503.
+statement has a five-second timeout; SQL or typed-output failures return a redacted 503.
 
 Details are materialized before releasing the snapshot connection. A separate
 writer then commits one `supervision.detail_viewed` event with verified actor,

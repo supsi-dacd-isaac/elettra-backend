@@ -115,7 +115,7 @@ class SupervisionReader:
                           func.count().filter(self.valid_sessions()).label('valid_session_count')).where(self.retained_sessions()).group_by(AuthSessions.user_id).subquery()
         return select(Users.id, Users.email, Users.full_name, Users.role, Users.company_id.label('agency_id'),
                       GtfsAgencies.agency_name, Users.created_at, logins.c.last_successful_login_at, sessions.c.last_seen_at,
-                      func.coalesce(sessions.c.valid_session_count, 0).label('valid_session_count')).join(GtfsAgencies, GtfsAgencies.id == Users.company_id).outerjoin(
+                      func.coalesce(sessions.c.valid_session_count, 0).label('valid_session_count')).outerjoin(GtfsAgencies, GtfsAgencies.id == Users.company_id).outerjoin(
                           logins, logins.c.uid == Users.id).outerjoin(sessions, sessions.c.uid == Users.id)
 
     async def users(self, filters):
@@ -142,7 +142,7 @@ class SupervisionReader:
         data['metadata'] = event_metadata(data['action'], data['metadata'], allowed_endpoints=self.endpoint_templates)
         safe_reasons = {'invalid_credentials', 'permission_denied', 'request_quota_exceeded', 'captcha_required', 'captcha_rejected',
                         'captcha_invalid', 'captcha_unavailable', 'calculation_failed', 'api_restart', 'worker_failed',
-                        'operator_role_change', 'operator_restore', 'session_auth_activation'}
+                        'operator_role_change', 'operator_supervisor_creation', 'operator_restore', 'session_auth_activation'}
         if data['reason_code'] not in safe_reasons:
             data['reason_code'] = None
         return EventSummary(**data)
@@ -173,7 +173,8 @@ class SupervisionReader:
     def work_dto(row):
         data = {key: row[key] for key in WorkSummary.model_fields if key in row}
         warnings = [label for key, label in [('owner_conflict', 'conflicting_owners'), ('agency_conflict', 'conflicting_agency_evidence'),
-                                            ('invalid_owner', 'invalid_owner_marker'), ('owner_missing', 'unknown_owner')] if row[key]]
+                                            ('invalid_owner', 'invalid_owner_marker'), ('owner_missing', 'unknown_owner'),
+                                            ('provenance_owner_mismatch', 'provenance_owner_mismatch')] if row[key]]
         if row['agency_context_source'] == 'unknown':
             warnings.append('unknown_agency')
         start, end = row['started_at'], row['completed_at']
@@ -220,24 +221,34 @@ class SupervisionReader:
     async def overview(self, filters):
         window = self.window(filters, default=True)
         distribution = {}
-        def add(agency, name, field, count):
+        def add(agency, name, field, count, scope=None):
             if filters.agency_id is not None and agency != filters.agency_id:
                 return
-            item = distribution.setdefault(agency, AgencyDistribution(agency_id=agency, agency_name=name))
+            scope = scope or ('agency' if agency is not None else 'unknown')
+            key = (scope, agency)
+            item = distribution.setdefault(key, AgencyDistribution(agency_scope=scope, agency_id=agency, agency_name=name))
             setattr(item, field, getattr(item, field) + count)
-        for agency, name, count in await self.db.execute(select(Users.company_id, GtfsAgencies.agency_name, func.count()).join(
-            GtfsAgencies, GtfsAgencies.id == Users.company_id).group_by(Users.company_id, GtfsAgencies.agency_name)):
-            add(agency, name, 'current_users', count)
-        active = select(Users.company_id, GtfsAgencies.agency_name, func.count(func.distinct(Users.id))).join(
+        current_scope = case((and_(Users.role == 'supervisor', Users.company_id.is_(None)), 'global'),
+                             (Users.company_id.is_not(None), 'agency'), else_='unknown')
+        for agency, name, scope, count in await self.db.execute(select(Users.company_id, GtfsAgencies.agency_name, current_scope, func.count()).outerjoin(
+            GtfsAgencies, GtfsAgencies.id == Users.company_id).group_by(Users.company_id, GtfsAgencies.agency_name, current_scope)):
+            add(agency, name, 'current_users', count, scope)
+        active = select(Users.company_id, GtfsAgencies.agency_name, current_scope, func.count(func.distinct(Users.id))).outerjoin(
             GtfsAgencies, GtfsAgencies.id == Users.company_id).join(AuthSessions, AuthSessions.user_id == Users.id).where(
-                self.valid_sessions(), AuthSessions.last_seen_at >= self.now - timedelta(minutes=15)).group_by(Users.company_id, GtfsAgencies.agency_name)
-        for agency, name, count in await self.db.execute(active):
-            add(agency, name, 'active_users_last_15_minutes', count)
+                self.valid_sessions(), AuthSessions.last_seen_at >= self.now - timedelta(minutes=15)).group_by(Users.company_id, GtfsAgencies.agency_name, current_scope)
+        for agency, name, scope, count in await self.db.execute(active):
+            add(agency, name, 'active_users_last_15_minutes', count, scope)
         for action, field in [('auth.login_succeeded', 'login_successes'), ('simulation.submitted', 'simulation_submissions')]:
-            query = self.dates(select(AuditEvents.resource_agency_id, func.max(AuditEvents.resource_agency_name), func.count()).where(
-                self.retained_events(), AuditEvents.action == action), AuditEvents.occurred_at, window).group_by(AuditEvents.resource_agency_id)
-            for agency, name, count in await self.db.execute(query):
-                add(agency, name, field, count)
+            # Only an immutable verified global-login snapshot establishes this
+            # scope. Never infer historical scope from today's user/role.
+            scope = case((AuditEvents.resource_agency_id.is_not(None), 'agency'),
+                (and_(AuditEvents.action == 'auth.login_succeeded', AuditEvents.actor_kind == 'user',
+                      AuditEvents.actor_role == 'supervisor', AuditEvents.actor_agency_id.is_(None),
+                      AuditEvents.actor_agency_name.is_(None)), 'global'), else_='unknown')
+            query = self.dates(select(AuditEvents.resource_agency_id, func.max(AuditEvents.resource_agency_name), scope, func.count()).where(
+                self.retained_events(), AuditEvents.action == action), AuditEvents.occurred_at, window).group_by(AuditEvents.resource_agency_id, scope)
+            for agency, name, context_scope, count in await self.db.execute(query):
+                add(agency, name, field, count, context_scope)
         statuses = {}
         for kind in ('prediction', 'optimization'):
             context = work_context(kind)
@@ -253,13 +264,13 @@ class SupervisionReader:
         security = self.dates(select(func.count()).select_from(AuditEvents).where(self.retained_events(), AuditEvents.category == 'security'), AuditEvents.occurred_at, window)
         if filters.agency_id:
             security = security.where(AuditEvents.resource_agency_id == filters.agency_id)
-        items = sorted(distribution.values(), key=lambda i: str(i.agency_id or ''))
+        items = sorted(distribution.values(), key=lambda i: (str(i.agency_id or ''), i.agency_scope))
         return Overview(**{'from': window[0], 'to': window[1]},
                         active_users_last_15_minutes=sum(i.active_users_last_15_minutes for i in items),
                         login_successes=sum(i.login_successes for i in items), simulation_submissions=sum(i.simulation_submissions for i in items),
                         security_rejections=await self.db.scalar(security), prediction_runs=statuses['prediction'], optimization_runs=statuses['optimization'],
                         agency_distribution=items, attribution_bases={'active_users': 'current_affiliation', 'logins': 'login_time_agency',
-                                                                      'saved_work': 'recorded_or_explicitly_derived_agency'},
+                                                                      'saved_work': 'recorded_then_preserved_then_consistently_derived_agency'},
                         meta=self.meta(['logins', 'submissions', 'security_rejections', 'sessions', 'saved_work'], window))
 
     async def detail_audit(self, section, resource_type, resource_id, *, owner=None, agency=None, agency_name=None):
