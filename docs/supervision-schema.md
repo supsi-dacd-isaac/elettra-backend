@@ -1,5 +1,12 @@
 # Supervision database foundations (migration 013)
 
+The accepted [agency-independent follow-up](global-supervisor-contract.md) plans
+migration 016, conditional user affiliation, global session snapshots and any
+provenance required to preserve legacy attribution. That migration is not yet
+implemented or applied. Migrations 013–015 remain the current baseline; the
+follow-up must prove preservation of the entire existing database on a restored
+copy before cutover.
+
 Migration [013_supervision_schema.sql](../db/migrations/013_supervision_schema.sql)
 implements the storage part of the [supervision contract](supervision-contract.md).
 It does not assign supervisors, activate monitoring, issue session-bound JWTs,

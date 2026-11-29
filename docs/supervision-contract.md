@@ -13,10 +13,13 @@ Date: 2026-11-27; implementation completed 2026-11-29.
 Target branches: `codex/captcha-monitoring-supervisor` in backend and frontend.
 
 This document defines the implemented first version of ELETTRA supervision,
-combined with CAPTCHA for a later coordinated release. Step 1 introduced the
-contract; subsequent steps supplied schema, authorization, application flows and
-verification. Implementation has not activated monitoring, provisioned accounts
-or migrated an existing deployment.
+combined with CAPTCHA for a later coordinated release. Its agency-affiliated
+baseline is now running locally; release publication, staging and production
+remain separate. On 2026-11-29, follow-up step 1 accepted the
+[agency-independent supervisor contract](global-supervisor-contract.md), including
+whole-database data compatibility. That contract supersedes the affiliation
+requirement below for the planned update; follow-up steps 2–8 are pending.
+This documentation change does not modify the running local stack or its data.
 
 ## 1. Scope and existing boundaries
 
@@ -50,7 +53,7 @@ Terminology:
 | --- | --- |
 | Actor | Authenticated user, anonymous caller, or system process that caused an event |
 | Owner | User whose work is being inspected or changed; may differ from the actor |
-| Actor agency | Actor's agency when an event occurred |
+| Actor agency | Actor's agency when an event occurred; absent for a verified global supervisor under the accepted follow-up |
 | Work agency | Agency captured when the work was created; not a later lookup of its owner's current agency |
 | Session | One successful login and its server-side validity record |
 | Activity event | A business, account or supervision operation |
@@ -84,11 +87,14 @@ ordinary roles; agency admins cannot reset a supervisor's password, edit it,
 or demote it. Their user lists exclude supervisors, and detail/update requests
 for such accounts return the existing non-disclosing `404` response.
 
-Keep `users.company_id` required: a supervisor retains a valid affiliation, but
-that affiliation does not limit its supervision scope. Do not create a fictitious
-global agency or change normal users' ownership rules. Changing or deleting an
-agency that would cascade into supervisor accounts must be rejected until an
-operator explicitly handles those affiliations.
+The current implementation requires an affiliation for all users. The accepted
+[agency-independent follow-up](global-supervisor-contract.md#identity-and-permission-invariants)
+replaces this with a null current affiliation for `supervisor` and a valid,
+non-null agency for ordinary roles. Its migration and paired application changes
+are pending. Do not create a fictitious global agency or change ordinary users'
+ownership rules. Preserve existing work and historical agency snapshots when
+converting affiliated supervisors; the current agency-required runtime cannot
+serve the new identity before the coordinated update.
 
 The supervisor's authenticated application surface is an explicit allowlist:
 the new supervision reads, own-profile reads/updates, own-password update, logout,
@@ -168,7 +174,7 @@ Persist append-only `audit_events`. Required logical fields are:
 | `occurred_at`, `recorded_at` | UTC server event time and durable insertion time |
 | `category`, `action`, `outcome` | `activity`/`security`; stable action below; `succeeded`/`failed`/`denied` |
 | `actor_kind`, `actor_user_id`, `actor_role` | `user`/`anonymous`/`system`; verified user/role snapshot when present |
-| `actor_agency_id`, `actor_agency_name` | Actor's agency snapshot, null for an unverified identity/system |
+| `actor_agency_id`, `actor_agency_name` | Actor's agency snapshot; null for unverified/system actors and, under the accepted follow-up, a verified global supervisor |
 | `owner_user_id`, `resource_agency_id`, `resource_agency_name` | Work owner and historical work agency when known |
 | `resource_type`, `resource_id` | Typed target; null where the outcome has no verified target |
 | `session_id`, `request_id`, `operation_id` | Optional session, server-generated request correlation and durable business/job correlation |

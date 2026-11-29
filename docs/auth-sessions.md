@@ -1,5 +1,11 @@
 # Session-bound authentication and security activity (step 4)
 
+The accepted [agency-independent follow-up](global-supervisor-contract.md#sessions-and-audit)
+specifies global supervisor sessions and nullable historical role snapshots.
+The implementation described here still requires login-time agency snapshots.
+The follow-up is pending; it preserves existing ordinary sessions and historical
+snapshots and does not repeat the original JWT activation cutover.
+
 This implements the session/account portion of the
 [supervision contract](supervision-contract.md). Step 5 now adds
 [work and simulation events](work-audit.md), and step 6 adds

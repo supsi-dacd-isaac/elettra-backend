@@ -1,5 +1,11 @@
 # Supervisor authorization and operator provisioning (step 3)
 
+The accepted [agency-independent follow-up](global-supervisor-contract.md) replaces
+the affiliation requirement described here after its remaining steps are
+implemented. The current operator command still requires an affiliated target;
+new global creation/conversion and explicit-agency demotion are pending. This
+contract update does not promote, demote or detach an existing account.
+
 Step 3 implemented the authorization part of the
 [supervision contract](supervision-contract.md), on top of
 [migration 013](supervision-schema.md). Step 4 now adds

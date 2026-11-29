@@ -1,5 +1,11 @@
 # Global supervision API (step 6)
 
+The accepted [agency-independent follow-up](global-supervisor-contract.md#monitoring-api-and-frontend)
+requires global users/sessions to survive null agency joins and distinguishes
+global actor scope from unknown saved-work attribution. Its implementation is
+pending, including preservation of legacy attribution that depends on an owner's
+current affiliation. This documentation update does not change API responses.
+
 The thirteen `GET /api/v1/supervision/...` routes in the
 [v1 contract](supervision-contract.md#6-supervision-api-v1) are implemented.
 They require the current `supervisor` role and a valid bound session. Agency

@@ -1,5 +1,12 @@
 # Paired CAPTCHA / supervision release runbook
 
+The accepted [agency-independent follow-up](global-supervisor-contract.md)
+is a required part of the planned combined release. Only its documentation step
+is complete; migration 016 and the paired code/provisioning changes are pending.
+The procedure below describes the current agency-affiliated baseline. Its final
+update and the follow-up whole-database restored-copy gate are required before
+using it for the global-supervisor cutover.
+
 Implementation points 1–11 prepare one release containing both features.
 Version selection, tagging, image publication, staging and production are later,
 separate release operations. This document prepares those operations; no
