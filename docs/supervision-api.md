@@ -95,8 +95,13 @@ conservative before activation, beyond retention or into the future. Security
 counts are sampled observations. Saved-work coverage describes current records,
 independent of retained audit history.
 
-No new migration is required. Physical cleanup, the frontend, release selection,
-staging and production remain later steps; no real supervisor is provisioned.
+Migration 015 adds monotonic history floors used by coverage metadata after
+physical cleanup, longer retention or restore. It leaves installation/activation
+unchanged; surviving older rows remain visible as partial history. Physical
+cleanup is implemented by the separate
+[maintenance command](supervision-maintenance.md); the frontend inspection flow
+is implemented. Release selection, staging and production remain separate later
+operations; no real supervisor is provisioned by repository checks.
 
 ## Verification
 

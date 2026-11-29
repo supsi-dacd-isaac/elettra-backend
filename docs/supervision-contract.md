@@ -5,16 +5,18 @@ Status: version-one implementation contract. Step 2 supplies the
 [authorization and operator tooling](supervisor-permissions.md). Step 4 adds
 [session-bound login and account/security activity](auth-sessions.md). Step 5 adds
 [transactional work and simulation events](work-audit.md). Step 6 adds
-[global read-only inspection APIs](supervision-api.md). The frontend and physical
-retention cleanup remain pending.
-Date: 2026-11-27.
+[global read-only inspection APIs](supervision-api.md). Steps 7–10 implement and
+verify the frontend/session/full-stack flows. Step 11 adds bounded
+[retention maintenance](supervision-maintenance.md), monotonic coverage floors and
+the [paired release/restore runbook](captcha-supervision-rollout.md).
+Date: 2026-11-27; implementation completed 2026-11-29.
 Target branches: `codex/captcha-monitoring-supervisor` in backend and frontend.
 
-This document defines the first version of ELETTRA supervision. Subsequent
-commits implement it together with the existing CAPTCHA work, for a later
-coordinated release. Step 1 introduced documentation only. Step 2 prepares the
-schema and startup checks without activating monitoring or provisioning accounts.
-Paths below are planned APIs unless explicitly identified as existing.
+This document defines the implemented first version of ELETTRA supervision,
+combined with CAPTCHA for a later coordinated release. Step 1 introduced the
+contract; subsequent steps supplied schema, authorization, application flows and
+verification. Implementation has not activated monitoring, provisioned accounts
+or migrated an existing deployment.
 
 ## 1. Scope and existing boundaries
 

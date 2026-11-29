@@ -89,7 +89,18 @@ Create the ignored local configuration from the non-secret image baseline:
 
 ```bash
 cp config/elettra-config.image.yaml config/elettra-config.docker.yaml
-docker compose up --build db minio minio-create-bucket app
+docker compose up -d db minio minio-create-bucket
+```
+
+Before starting the API, follow the paired rollout runbook to apply any missing
+migrations, create the restricted runtime login, configure keys and activate
+session authentication. The default database owner is not a valid API identity.
+With the required process environment/configuration prepared, start the app with
+both overlays:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.turnstile.yml \
+  -f docker-compose.supervision.yml up --build app
 ```
 
 The default compose mapping exposes:
@@ -216,6 +227,13 @@ See:
 - [Automatic database initialization](docs/DB_AUTO_INIT.md)
 - [Database schema updates](docs/database-schema-updates.md)
 - [GTFS datasets](docs/gtfs-datasets.md)
+
+## Supervision operations
+
+[Retention maintenance](docs/supervision-maintenance.md) uses a separate database
+identity and bounded, preview-first cleanup. The
+[paired CAPTCHA/supervision rollout](docs/captcha-supervision-rollout.md) documents
+cutover, scheduling, supervisor provisioning and audited restore/rollback.
 
 ## Tests
 

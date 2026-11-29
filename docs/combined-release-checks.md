@@ -2,8 +2,9 @@
 
 Point 10 adds a repeatable integration environment for the combined release.
 It does not deploy, publish images, migrate an existing database, activate real
-accounts or provision a real supervisor. Release preparation and physical
-retention cleanup remain point 11.
+accounts or provision a real supervisor. Point 11 now supplies release preparation and physical
+[retention cleanup](supervision-maintenance.md), including migration 015 coverage
+floors. Publication/deployment remain separate operations.
 
 ## Run the isolated checks
 
@@ -140,3 +141,8 @@ adds test infrastructure and documentation without changing application code.
 The cached runtime image IDs, version inventory and logs are recorded by the
 runner. These results do not replace the later immutable release-image,
 configured external-provider or deployment verification.
+
+Point 11 subsequently adds runtime maintenance and migration 015. Its final
+backend, PostgreSQL 16/18, live integration and packaging evidence is recorded
+in [maintenance verification](supervision-maintenance.md#results-recorded-on-2026-11-29).
+The point-10 counts above describe that earlier test-infrastructure commit.

@@ -151,3 +151,17 @@ runner passed 239 tests. Shell/Python/workflow checks, document links and schema
 regeneration reproducibility also passed. These are step-2 checks, not a complete
 application/browser/build release gate. No application, staging or production
 database was migrated.
+
+The later [retention maintenance command](supervision-maintenance.md) now supplies
+bounded physical cleanup. The migration itself does not install a scheduler.
+See the [paired rollout/restore runbook](captcha-supervision-rollout.md) for
+activation, separated credentials and auditable restored-session revocation.
+
+Migration `015_supervision_history_floors.sql` adds nullable `activity_history_from`,
+`security_history_from` and `sessions_history_from` to the singleton state. They
+are monotonic completeness boundaries, distinct from original installation and
+activation. Maintenance receives UPDATE on those three columns only; the writer
+retains SELECT-only state access. Deletes and floor advancement are atomic. A
+longer retention cannot reset a floor or recreate deleted history; restore
+preparation advances floors to cover gaps after a backup. Init, ORM and storage
+preflight require migration 015 and share the updated monotonic trigger.

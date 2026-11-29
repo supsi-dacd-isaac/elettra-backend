@@ -241,6 +241,9 @@ class SupervisionState(Base):
     schema_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text('1'))
     installed_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('clock_timestamp()'))
     activated_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+    activity_history_from: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+    security_history_from: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+    sessions_history_from: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
 
 
 class AuthSessions(Base):

@@ -134,3 +134,9 @@ See [`README_TESTING.md`](README_TESTING.md) for the local staging target rules.
 - Add a permanent regression with every behavioral fix.
 - Use the `record` fixture only when a module needs the optional structured
   text/JSON report output; ordinary pytest assertions are fully supported.
+
+Retention and restore regressions run with
+`bash scripts/test_supervision_schema.sh --cleanup` on a disposable database.
+Set `SUPERVISION_TEST_POSTGRES_IMAGE=postgres:16-alpine` to verify the CI major.
+See [maintenance](../docs/supervision-maintenance.md) and
+[paired rollout](../docs/captcha-supervision-rollout.md) for operator procedures.

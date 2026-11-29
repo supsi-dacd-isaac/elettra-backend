@@ -40,6 +40,7 @@ class SupervisionReader:
         if state is None:
             raise unavailable()
         self.enabled_at = state.activated_at
+        self.history_floors = {kind: getattr(state, kind + '_history_from', None) for kind in ('activity', 'security', 'sessions')}
         self.activity_cutoff = self.now - timedelta(days=self.policy.activity_retention_days)
         self.security_cutoff = self.now - timedelta(days=self.policy.security_retention_days)
         self.session_cutoff = self.now - timedelta(days=self.policy.ended_session_retention_days)
@@ -64,10 +65,11 @@ class SupervisionReader:
         return query
 
     def meta(self, sources, window=(None, None)):
-        def guaranteed(cutoff):
-            return max(self.enabled_at, cutoff) if self.enabled_at else None
-        cuts = {'logins': guaranteed(self.activity_cutoff), 'submissions': guaranteed(self.activity_cutoff),
-                'security_rejections': guaranteed(self.security_cutoff), 'sessions': guaranteed(self.session_cutoff),
+        def guaranteed(cutoff, kind):
+            floor = self.history_floors[kind]
+            return max(self.enabled_at, cutoff, floor or cutoff) if self.enabled_at else None
+        cuts = {'logins': guaranteed(self.activity_cutoff, 'activity'), 'submissions': guaranteed(self.activity_cutoff, 'activity'),
+                'security_rejections': guaranteed(self.security_cutoff, 'security'), 'sessions': guaranteed(self.session_cutoff, 'sessions'),
                 'saved_work': None}
         start, end = window
         coverage = {}
@@ -77,8 +79,8 @@ class SupervisionReader:
             coverage[source] = Coverage(available_from=cuts[source], available_until=self.now, complete=complete,
                                         current_records_only=current, sampled=source == 'security_rejections')
         return SupervisionMeta(generated_at=self.now, audit_enabled_at=self.enabled_at,
-                               activity_retained_from=guaranteed(self.activity_cutoff), security_retained_from=guaranteed(self.security_cutoff),
-                               sessions_retained_from=guaranteed(self.session_cutoff),
+                               activity_retained_from=guaranteed(self.activity_cutoff, 'activity'), security_retained_from=guaranteed(self.security_cutoff, 'security'),
+                               sessions_retained_from=guaranteed(self.session_cutoff, 'sessions'),
                                coverage_complete_for_requested_window=all(c.complete for c in coverage.values()), coverage=coverage)
 
     def retained_events(self):
@@ -140,7 +142,7 @@ class SupervisionReader:
         data['metadata'] = event_metadata(data['action'], data['metadata'], allowed_endpoints=self.endpoint_templates)
         safe_reasons = {'invalid_credentials', 'permission_denied', 'request_quota_exceeded', 'captcha_required', 'captcha_rejected',
                         'captcha_invalid', 'captcha_unavailable', 'calculation_failed', 'api_restart', 'worker_failed',
-                        'operator_role_change', 'session_auth_activation'}
+                        'operator_role_change', 'operator_restore', 'session_auth_activation'}
         if data['reason_code'] not in safe_reasons:
             data['reason_code'] = None
         return EventSummary(**data)

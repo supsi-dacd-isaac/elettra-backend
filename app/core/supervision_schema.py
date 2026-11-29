@@ -1,4 +1,4 @@
-"""Read-only preflight for migrations 013/014 and effective runtime grants."""
+"""Read-only preflight for migrations 013/014/015 and effective runtime grants."""
 
 import json
 import re
@@ -12,7 +12,7 @@ from app.models import AuditEvents, AuthSessions, SupervisionState, PredictionRu
 from app.core.supervision_definitions import GUARD_FUNCTION_BODIES
 
 
-MIGRATION = "db/migrations/013_supervision_schema.sql and 014_simulation_audit_operation.sql"
+MIGRATION = "db/migrations/013_supervision_schema.sql, 014_simulation_audit_operation.sql and 015_supervision_history_floors.sql"
 NEW_TABLES = (SupervisionState.__table__, AuthSessions.__table__, AuditEvents.__table__)
 WORK_TABLES = (PredictionRuns.__table__, OptimizationRuns.__table__, YearlyAnalysis.__table__)
 TABLE_NAMES = [table.name for table in (*NEW_TABLES, *WORK_TABLES)] + ["users"]

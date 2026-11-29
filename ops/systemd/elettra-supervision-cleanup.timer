@@ -1,0 +1,12 @@
+[Unit]
+Description=Hourly Elettra retention maintenance
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=10m
+AccuracySec=1m
+Persistent=true
+Unit=elettra-supervision-cleanup.service
+
+[Install]
+WantedBy=timers.target

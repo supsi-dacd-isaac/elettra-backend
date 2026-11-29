@@ -1,0 +1,30 @@
+# Overlay for the compatible CAPTCHA/supervision API. Never inject maintenance
+# credentials into app. The one-off maintenance profile previews by default.
+services:
+  app:
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set the restricted application PostgreSQL login}
+      APP_SECRET_KEY: ${APP_SECRET_KEY:?Set a strong JWT key distinct from the audit key}
+      AUDIT_HASH_KEY: ${AUDIT_HASH_KEY:?Set a dedicated audit HMAC key distinct from APP_SECRET_KEY}
+      AUDIT_HASH_KEY_VERSION: ${AUDIT_HASH_KEY_VERSION:?Set the audit key version}
+      AUDIT_REPLICA_ID: ${AUDIT_REPLICA_ID:-app}
+      AUDIT_STORAGE_TIMEOUT_SECONDS: ${AUDIT_STORAGE_TIMEOUT_SECONDS:-5}
+
+  supervision-maintenance:
+    profiles: ["supervision-maintenance"]
+    image: ${ELETTRA_BACKEND_IMAGE:-elettra-backend-app}
+    entrypoint: ["python", "-m", "scripts.cleanup_supervision"]
+    command: []
+    restart: "no"
+    cpus: 1.0
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp"]
+    environment:
+      ELETTRA_CONFIG_FILE: /app/config/elettra-config.maintenance.yaml
+      PYTHONDONTWRITEBYTECODE: "1"
+      # Empty while the profile is unused; the CLI refuses to run without it.
+      SUPERVISION_MAINTENANCE_DATABASE_URL: ${SUPERVISION_MAINTENANCE_DATABASE_URL:-}
+    volumes:
+      - ./config/elettra-config.docker.yaml:/app/config/elettra-config.maintenance.yaml:ro

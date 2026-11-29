@@ -415,3 +415,21 @@ async def test_saved_programme_and_annual_snapshot_keep_unavailable_references(s
     assert annual.status_code == 200, annual.text
     ref = next(r for r in annual.json()['references'] if r['id'] == str(missing_prediction))
     assert ref['available'] is False and ref['detail_url'] is None
+
+
+@pytest.mark.asyncio
+async def test_restored_history_floor_is_reported_without_hiding_surviving_saved_data(supervision):
+    x, d = supervision, supervision.data
+    floor = await x.c.fetchval('SELECT clock_timestamp()')
+    await x.c.execute('UPDATE public.supervision_state SET activity_history_from=$1,security_history_from=$1,sessions_history_from=$1', floor)
+    response = await get(x, '/events', **{'from': (floor-timedelta(days=1)).isoformat()})
+    assert response.status_code == 200, response.text
+    meta = response.json()['meta']
+    assert datetime.fromisoformat(meta['activity_retained_from']) == floor
+    assert datetime.fromisoformat(meta['security_retained_from']) == floor
+    assert not meta['coverage_complete_for_requested_window']
+    # A floor is a completeness boundary, not a command to hide restored rows.
+    assert str(d.event) in [row['id'] for row in response.json()['items']]
+    work = (await get(x, '/runs')).json()
+    assert work['meta']['coverage']['saved_work']['current_records_only']
+    assert work['meta']['coverage_complete_for_requested_window']
