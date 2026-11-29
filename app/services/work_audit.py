@@ -16,6 +16,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.identity_agency import IdentityAgencyError, verified_identity_agency
+
 from app.models import (
     AuditEvents, Buses, BusesModels, Depots, GtfsAgencies, GtfsRoutes,
     GtfsStops, GtfsTrips, OptimizationRuns, PredictionRuns, Shifts,
@@ -36,8 +38,8 @@ FAILURE_REASONS = {'calculation_failed', 'worker_failed', 'api_restart'}
 class WorkActor:
     user_id: UUID
     role: str
-    agency_id: UUID
-    agency_name: str
+    agency_id: UUID | None
+    agency_name: str | None
     session_id: UUID | None
     request_id: UUID
     operation_id: UUID
@@ -72,14 +74,14 @@ def bind_system_work(db, operation_id=None):
 async def bind_work_actor(db, request, user):
     from app.services.security_audit import request_id
     try:
-        name = await db.scalar(select(GtfsAgencies.agency_name).where(GtfsAgencies.id == user.company_id))
+        agency_id, name = await verified_identity_agency(db, user)
     except SQLAlchemyError:
         await db.rollback()
         _storage_failure()
-    if not name:
-        raise HTTPException(503, 'Work audit agency is unavailable.')
+    except IdentityAgencyError:
+        raise HTTPException(503, 'Work audit agency is unavailable.') from None
     rid = request_id(request)
-    db.info['work_actor'] = WorkActor(user.id, user.role, user.company_id, name[:500],
+    db.info['work_actor'] = WorkActor(user.id, user.role, agency_id, name,
                                      getattr(request.state, 'auth_session_id', None), rid, rid)
 
 

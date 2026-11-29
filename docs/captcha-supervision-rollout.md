@@ -1,9 +1,10 @@
 # Paired CAPTCHA / supervision release runbook
 
 The accepted [agency-independent follow-up](global-supervisor-contract.md)
-is a required part of the planned combined release. Steps 1–2 define the contract
-and prepare [storage 016](global-supervisor-schema.md); the paired authentication,
-provisioning, API, frontend and deployment changes are pending.
+is a required part of the planned combined release. Steps 1–3 define the contract,
+prepare [storage 016](global-supervisor-schema.md) and support
+[global authentication/audit](global-supervisor-auth.md). Operator provisioning,
+full monitoring API/frontend support and deployment remain pending.
 The procedure below describes the current agency-affiliated baseline. Its final
 update and the follow-up whole-database restored-copy gate are required before
 using it for the global-supervisor cutover.

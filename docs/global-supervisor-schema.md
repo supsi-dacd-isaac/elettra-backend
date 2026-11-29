@@ -4,8 +4,9 @@ This implements the schema preparation in the
 [agency-independent supervisor contract](global-supervisor-contract.md).
 Migration `016_global_supervisor_storage.sql` is an expansion: it changes no
 existing row, affiliation, role, session status, saved result or historical event.
-No deployment database is migrated by repository tests. Authentication, operator
-conversion, API presentation and frontend changes remain follow-up steps 3–6.
+No deployment database is migrated by repository tests.
+[Global authentication/audit](global-supervisor-auth.md) is now implemented in
+step 3; operator conversion, API presentation and frontend remain steps 4–6.
 
 ## Prepare, convert, enforce
 
@@ -49,7 +50,8 @@ guards remain intact. Even the owner cannot backfill/change a role snapshot
 through UPDATE. Application writers retain UPDATE on last-seen/end fields only;
 new columns grant no additional write privilege. The old writer can continue to
 insert its existing agency-bearing rows without a new role snapshot during the
-preparatory phase. Step 3 will supply the new snapshot explicitly.
+preparatory phase. Step 3 supplies the explicit snapshot for new ordinary/global
+sessions and retains the legacy format for still-affiliated supervisors.
 
 ## Legacy attribution provenance
 

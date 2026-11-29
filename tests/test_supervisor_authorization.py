@@ -31,10 +31,10 @@ def authenticated_routes():
 
 
 class AuthOnlyDatabase:
-    def __init__(self, role='supervisor', *, bound=True):
+    def __init__(self, role='supervisor', *, bound=True, global_scope=False):
         self.info = {}
         self.now = datetime.now(timezone.utc)
-        self.user = Users(id=uuid4(), company_id=uuid4(), email='supervisor@example.com',
+        self.user = Users(id=uuid4(), company_id=None if global_scope else uuid4(), email='supervisor@example.com',
                           full_name='Supervisor', password_hash='never-return-this', role=role, created_at=self.now)
         self.session = SimpleNamespace(id=uuid4(), user_id=self.user.id, created_at=self.now - timedelta(seconds=2),
                                        expires_at=self.now + timedelta(days=2), ended_at=None)
@@ -88,8 +88,9 @@ def test_unknown_role_requirement_fails_at_registration():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('method, template', [r for r in authenticated_routes() if r not in SUPERVISOR_ROUTES])
-async def test_supervisor_cannot_enter_any_unreviewed_handler(monkeypatch, method, template):
-    db = AuthOnlyDatabase()
+@pytest.mark.parametrize('global_scope',[False,True])
+async def test_supervisor_cannot_enter_any_unreviewed_handler(monkeypatch, method, template, global_scope):
+    db = AuthOnlyDatabase(global_scope=global_scope)
     async def database():
         yield db
     monkeypatch.setitem(app.dependency_overrides, get_async_session, database)
@@ -124,8 +125,9 @@ async def test_unknown_future_authenticated_get_is_denied_before_handler():
 
 
 @pytest.mark.asyncio
-async def test_supervisor_me_response_never_serializes_password_hash(monkeypatch):
-    db = AuthOnlyDatabase()
+@pytest.mark.parametrize('global_scope',[False,True])
+async def test_supervisor_me_response_never_serializes_password_hash(monkeypatch,global_scope):
+    db = AuthOnlyDatabase(global_scope=global_scope)
     async def database():
         yield db
     monkeypatch.setitem(app.dependency_overrides, get_async_session, database)

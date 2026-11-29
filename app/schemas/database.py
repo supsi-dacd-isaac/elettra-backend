@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_serializer, field_validator
 
 from app.schemas.auth import RoleEnum, validate_password_strength
+from app.schemas.user_identity import UserIdentityRead
 
 class DepotsCreate(BaseModel):
     user_id: UUID
@@ -471,14 +472,9 @@ class UsersUpdate(BaseModel):
     def validate_password(cls, value: Optional[str]) -> Optional[str]:
         return validate_password_strength(value) if value is not None else None
 
-class UsersRead(BaseModel):
-    id: UUID
-    company_id: UUID
-    email: str
-    full_name: str
-    role: str
-    created_at: datetime
-    model_config = ConfigDict(from_attributes=True)
+class UsersRead(UserIdentityRead):
+    """Verified identity response; excludes credentials and authorization edits."""
+
 
 class GtfsRoutesCreate(BaseModel):
     route_id: str

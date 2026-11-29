@@ -232,7 +232,8 @@ See:
 
 The accepted [agency-independent supervisor contract](docs/global-supervisor-contract.md)
 defines the next update and its entire-database compatibility requirements.
-Contract and [storage preparation](docs/global-supervisor-schema.md) are complete;
+Contract, [storage preparation](docs/global-supervisor-schema.md) and
+[global authentication/audit](docs/global-supervisor-auth.md) are implemented;
 the current local runtime still uses agency-affiliated supervisors until the later
 paired migration/application cutover.
 

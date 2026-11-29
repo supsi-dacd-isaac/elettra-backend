@@ -22,6 +22,7 @@ from app.core.session_validity import validate_session_binding
 from app.services.security_audit import get_security_audit
 from app.core.supervisor_permissions import enforce_supervisor_route, enforce_route_roles
 from app.core.supervision_definitions import STORED_ROLES
+from app.services.identity_agency import is_global_supervisor
 
 settings = get_settings()
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
@@ -91,6 +92,8 @@ async def verify_jwt_token(
         user = result.scalar_one_or_none()
         if user is None or user.role not in STORED_ROLES:
             raise credentials_exception
+        if user.company_id is None and not is_global_supervisor(user):
+            raise HTTPException(status_code=503, detail='Authentication is temporarily unavailable.')
         session = await validate_session_binding(db, user, payload)
         if session is not None:
             request.state.auth_session_id = session.id

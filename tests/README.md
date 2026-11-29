@@ -151,3 +151,12 @@ constraint, privilege, snapshot and copy-runner regressions. Repeat with
 and compares all typed rows, sequences, foreign keys and large objects before/after
 migration 016 and reapplication. It has no deployment DSN input and never applies
 a migration to a live DB. See [the schema contract](../docs/global-supervisor-schema.md).
+
+## Global-supervisor authentication
+
+`bash scripts/test_supervision_schema.sh --global-auth` runs real SQL/HTTP tests
+for global/ordinary/legacy session identity, profile updates, audit rollback,
+CAPTCHA, per-device logout and every unreviewed authenticated route. Repeat with
+`SUPERVISION_TEST_POSTGRES_IMAGE=postgres:16-alpine`. Both auth and supervision
+DB factories are explicitly isolated. See [the auth contract](../docs/global-supervisor-auth.md);
+operator conversion and the remaining UI/monitoring work are later steps.

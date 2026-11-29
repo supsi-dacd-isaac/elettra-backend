@@ -1,16 +1,16 @@
 # Agency-independent supervisor contract
 
 Accepted on 2026-11-29. This is step 1 of the eight-step follow-up to the
-implemented CAPTCHA/supervision work. Step 1 changes documentation only;
-Step 2 now adds [storage preparation](global-supervisor-schema.md); steps 3–8,
-including account conversion and final enforcement, remain pending.
+implemented CAPTCHA/supervision work. Step 1 changes documentation only.
+Steps 2–3 add [storage preparation](global-supervisor-schema.md) and
+[global authentication/audit](global-supervisor-auth.md). Steps 4–8, including
+operator conversion, monitoring/UI completion and final enforcement, remain pending.
 Both repositories remain on `codex/captcha-monitoring-supervisor`.
 
 This contract replaces the mandatory supervisor affiliation in the
 [original contract](supervision-contract.md#2-permissions-and-provisioning).
 The local deployment still requires an agency for every user and login session;
-no deployment migration/conversion has been performed by these follow-up commits. Existing operational commands and
-migration 013–015 documentation describe that implementation until their later
+no deployment migration/conversion has been performed by these follow-up commits. Existing operational commands and migration 013–015 documentation describe that implementation until their later
 updates. The combined release must include this follow-up and its verification.
 
 ## Identity and permission invariants
@@ -220,6 +220,6 @@ lost. No release version, tag, publication or environment update occurs in step 
 | 8 | Ops docs: `docs(ops): document global supervisor cutover`; local update | Verified backup, paired local migration/deployment, existing supervisor conversion and final smoke checks |
 
 Completing step 1 leaves SQL, application code, live accounts, sessions and DB
-contents unchanged. Step 2 prepares storage without changing any existing row;
-steps 3–8 remain pending. The release remains the combined
+contents unchanged. Step 2 prepares storage without changing any existing row, and step 3 supports
+global authentication without converting accounts. Steps 4–8 remain pending. The release remains the combined
 CAPTCHA/supervision release, with publication/staging/production handled later.

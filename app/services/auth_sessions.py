@@ -7,7 +7,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from sqlalchemy import func, select, update
 
-from app.models import AuthSessions, GtfsAgencies, SupervisionState, Users
+from app.models import AuthSessions, SupervisionState, Users
+from app.services.identity_agency import verified_identity_agency
 
 
 async def issue_login(db, user, request, *, audit, minutes, encode, captcha_verified):
@@ -18,11 +19,12 @@ async def issue_login(db, user, request, *, audit, minutes, encode, captcha_veri
     # JWT NumericDate uses seconds; expiry and issued-at share the DB clock.
     created = now.replace(microsecond=0)
     expiry = created + timedelta(minutes=minutes)
-    agency = await db.scalar(select(GtfsAgencies.agency_name).where(GtfsAgencies.id == user.company_id))
-    if not agency:
-        raise RuntimeError('Verified login agency is unavailable.')
-    session = AuthSessions(id=uuid4(), user_id=user.id, agency_id_at_login=user.company_id,
-                           agency_name_at_login=agency[:500], created_at=created,
+    agency_id, agency = await verified_identity_agency(db, user)
+    # Keep the legacy session format for an affiliated supervisor during the
+    # expansion phase; the final cutover converts that account explicitly.
+    login_role = None if user.role == 'supervisor' and agency_id is not None else user.role
+    session = AuthSessions(id=uuid4(), user_id=user.id, agency_id_at_login=agency_id,
+                           agency_name_at_login=agency, role_at_login=login_role, created_at=created,
                            last_seen_at=now, expires_at=expiry)
     db.add(session)
     await db.flush()

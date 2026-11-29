@@ -215,8 +215,11 @@ async def test_last_seen_is_throttled_and_uses_database_time(lifecycle):
 
 
 @pytest.mark.asyncio
-async def test_password_change_serializes_with_concurrent_login(lifecycle, monkeypatch):
+@pytest.mark.parametrize('global_scope',[False,True])
+async def test_password_change_serializes_with_concurrent_login(lifecycle, monkeypatch,global_scope):
     x = lifecycle
+    if global_scope:
+        await x.c.execute("UPDATE public.users SET role='supervisor',company_id=NULL WHERE id=$1",x.user)
     credential = headers(await login(x))
     original = auth.authenticate_user
     acquired, release = asyncio.Event(), asyncio.Event()
@@ -276,9 +279,12 @@ async def test_activation_is_repeatable_but_never_moves_coverage_start(database)
 
 
 @pytest.mark.asyncio
-async def test_permission_rejection_does_not_starve_a_single_connection_pool(lifecycle, monkeypatch):
+@pytest.mark.parametrize('global_scope',[False,True])
+async def test_permission_rejection_does_not_starve_a_single_connection_pool(lifecycle, monkeypatch,global_scope):
     x = lifecycle
     await set_supervisor_role(x.db.admin_sessions, user_id=x.user, role='supervisor', reason='Pool regression')
+    if global_scope:
+        await x.c.execute('UPDATE public.users SET company_id=NULL WHERE id=$1',x.user)
     credential = headers(await login(x))
     engine = create_async_engine(x.db.sessions.kw['bind'].url, pool_size=1, max_overflow=0, pool_timeout=5)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
