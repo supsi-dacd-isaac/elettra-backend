@@ -55,6 +55,15 @@ async def test_known_unknown_uniform_durable_encrypted_enqueue_without_account_c
 
 
 @pytest.mark.asyncio
+async def test_unicode_email_lookup_uses_the_same_database_case_rules_for_both_operands(public_api):
+    x=public_api
+    await x.c.execute("UPDATE public.users SET email='Straße@example.com' WHERE id=$1",x.user)
+    r=await request(x,email='straße@example.com')
+    assert r.status_code==202
+    assert await x.c.fetchval('SELECT user_id FROM public.password_recovery_jobs')==x.user
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('fields',[{'email':'bad-private-email'}, {'captcha_token':''},{'language':'xx'},{'user_id':'private-user-canary'},{'captcha_token':'x'*2049}])
 async def test_structural_errors_never_echo_secrets_or_enqueue(public_api,fields):
     x=public_api;r=await request(x,**fields)

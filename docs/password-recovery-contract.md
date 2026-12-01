@@ -1,13 +1,12 @@
 # Password recovery contract (step 1)
 
-Status: contract defined on `codex/password-recovery`; the
-[step-2 storage foundations](password-recovery-storage.md) are now implemented
-as SQL/ORM artifacts, without applying them to the existing deployment.
-The [step-3 mail service](password-recovery-mail.md) now supplies configuration,
-encryption, templates and a persistent worker. The public endpoints and UI
-described below remain future behavior. The frontend
-has a branch with the same name. Both branches start from the local monitoring
-merges; push and release remain separate, later operations.
+Status: implemented on paired backend/frontend branches `codex/password-recovery`.
+The [SQL foundations](password-recovery-storage.md), [mail service](password-recovery-mail.md),
+public APIs, audit, request/reset UI and permanent regression tests are present.
+[Verification](password-recovery-tests.md) and the [rollout guide](password-recovery-rollout.md)
+cover isolated tests and later activation. The existing application database and
+running deployment have not been migrated or enabled. Push/release remain later
+operations.
 
 ## User journey and account boundaries
 
@@ -388,7 +387,7 @@ it carries no account, transport or queue information and uses no-store headers.
 
 ## Acceptance checks and implementation commits
 
-These are future implementation gates, not tests claimed by this document:
+Implementation sequence and verification responsibilities:
 
 | Step | Repository | Deliverable |
 | --- | --- | --- |

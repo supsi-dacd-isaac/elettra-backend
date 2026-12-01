@@ -264,7 +264,8 @@ class SupervisionReader:
                     statuses[kind][key] += count
                     statuses[kind]['total'] += count
                 add(agency, name, kind + '_runs', count)
-        security = self.dates(select(func.count()).select_from(AuditEvents).where(self.retained_events(), AuditEvents.category == 'security'), AuditEvents.occurred_at, window)
+        security = self.dates(select(func.count()).select_from(AuditEvents).where(self.retained_events(), AuditEvents.category == 'security',
+            AuditEvents.outcome.in_(('failed','denied'))), AuditEvents.occurred_at, window)
         if filters.agency_id:
             security = security.where(AuditEvents.resource_agency_id == filters.agency_id)
         items = sorted(distribution.values(), key=lambda i: (str(i.agency_id or ''), i.agency_scope))

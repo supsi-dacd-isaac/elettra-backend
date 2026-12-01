@@ -149,3 +149,11 @@ def validate_recovery_secrets(settings):
     for secret in (*recovery.encryption_keys.values(), *recovery.binding_keys.values()):
         if key_bytes(secret) in existing or secret.get_secret_value().encode() in existing:
             raise RuntimeError('Recovery keys must be separate from authentication/audit secrets')
+
+
+def validate_recovery_api(settings):
+    validate_recovery_secrets(settings)
+    if settings.password_recovery.enabled:
+        captcha=getattr(settings,'turnstile',None)
+        if captcha is None or captcha.mode!=settings.password_recovery.mode:
+            raise RuntimeError('Password recovery requires Turnstile in the same environment mode')

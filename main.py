@@ -18,7 +18,7 @@ from app.core.auth import require_admin
 from app.core.config import get_cached_settings, validate_runtime_secrets
 from app.core.auth_attempts import validate_auth_attempts_schema
 from app.core.supervision_schema import validate_supervision_schema
-from app.core.password_recovery_config import validate_recovery_secrets
+from app.core.password_recovery_config import validate_recovery_api
 from app.core.security_audit_config import validate_security_audit_configuration
 from app.services.security_audit import get_security_audit
 from app.core.session_validity import validate_session_auth_activation
@@ -418,7 +418,7 @@ async def lifespan(app: FastAPI):
     # Startup
     validate_runtime_secrets(settings)
     validate_security_audit_configuration(settings)
-    validate_recovery_secrets(settings)
+    validate_recovery_api(settings)
     logger.info(f"🚌 {settings.app_name} v{settings.app_version} starting...")
     logger.info(f"Debug mode: {settings.debug}")
     logger.info(f"Database URL: {settings.database_url.split('@')[1] if '@' in settings.database_url else 'localhost'}")
@@ -685,6 +685,13 @@ async def readiness_check(response: Response):
     
     services = {}
     overall_status = "healthy"
+    if settings.password_recovery.enabled:
+        try:
+            validate_recovery_api(settings)
+            services['password_recovery'] = ServiceStatus(status='healthy',message='Recovery API configuration is ready.',last_checked=timestamp)
+        except RuntimeError:
+            services['password_recovery'] = ServiceStatus(status='unhealthy',message='Verify recovery keys and matching CAPTCHA environment.',last_checked=timestamp)
+            overall_status='unhealthy'
     try:
         validate_security_audit_configuration(settings)
         audit = get_security_audit()

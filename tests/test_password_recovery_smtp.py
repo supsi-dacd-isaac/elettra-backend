@@ -2,7 +2,7 @@
 import io
 import json
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock,AsyncMock
 import smtplib
 import ssl
 
@@ -11,12 +11,13 @@ from scripts import send_recovery_mail as helper
 
 
 @pytest.mark.parametrize('tls',['none','starttls','implicit'])
-def test_smtp_transport_uses_verified_tls_and_private_stdin(monkeypatch,capsys,tls):
+@pytest.mark.parametrize('recipient',['private-user@example.com','récovery@example.com'])
+def test_smtp_transport_uses_verified_tls_and_private_stdin(monkeypatch,capsys,tls,recipient):
     smtp=Mock();smtp.__enter__=Mock(return_value=smtp);smtp.__exit__=Mock(return_value=False)
     smtp.sendmail.return_value={}
     factory=Mock(return_value=smtp)
     monkeypatch.setattr(helper.smtplib,'SMTP',factory);monkeypatch.setattr(helper.smtplib,'SMTP_SSL',factory)
-    body=dict(host='mailpit',port=1025,tls=tls,sender='elettra@supsi.ch',recipient='private-user@example.com',
+    body=dict(host='mailpit',port=1025,tls=tls,sender='elettra@supsi.ch',recipient=recipient,
               message='private-message-token-canary',username='private-username',password='private-password',oauth_token=None)
     monkeypatch.setattr(helper.sys,'stdin',SimpleNamespace(buffer=io.BytesIO(json.dumps(body).encode())))
     assert helper.main()==0 and capsys.readouterr().out=='sent\n'
@@ -24,7 +25,7 @@ def test_smtp_transport_uses_verified_tls_and_private_stdin(monkeypatch,capsys,t
     if tls=='implicit':assert factory.call_args.kwargs['context'].verify_mode==ssl.CERT_REQUIRED
     if tls=='starttls':assert smtp.starttls.call_args.kwargs['context'].check_hostname
     smtp.login.assert_called_once_with('private-username','private-password')
-    smtp.sendmail.assert_called_once_with('elettra@supsi.ch',['private-user@example.com'],b'private-message-token-canary',mail_options=[])
+    smtp.sendmail.assert_called_once_with('elettra@supsi.ch',[recipient],b'private-message-token-canary',mail_options=[] if recipient.isascii() else ['SMTPUTF8'])
 
 
 @pytest.mark.parametrize('error,expected',[
@@ -61,3 +62,39 @@ def test_transport_messages_use_crlf_and_smtputf8_for_international_mailboxes():
     row={'id':uuid4(),'purpose':'password_changed_notice','expires_at':datetime.now(timezone.utc)}
     message=render_mail(row,{'language':'it','email':'récovery@example.com'},recovery_settings())
     assert 'To: récovery@example.com\r\n' in message and '\n' not in message.replace('\r\n','')
+
+
+@pytest.mark.parametrize('language',['en','it','fr','de'])
+def test_localized_bodies_are_transfer_encoded_for_ascii_smtp(language):
+    from datetime import datetime,timezone
+    from uuid import uuid4
+    from email import message_from_string
+    from app.services.recovery_mail import render_mail
+    from test_password_recovery_mail import recovery_settings
+    row={'id':uuid4(),'purpose':'reset_link','expires_at':datetime.now(timezone.utc)}
+    value=render_mail(row,{'language':language,'email':'recipient@example.com','token':'a'*43},recovery_settings())
+    assert value.encode('ascii')
+    assert ('a'*43) in message_from_string(value).get_payload(0).get_payload(decode=True).decode()
+
+
+@pytest.mark.asyncio
+async def test_overall_smtp_deadline_kills_and_reaps_child_without_secret_arguments(monkeypatch):
+    from datetime import datetime,timezone
+    from uuid import uuid4
+    from app.services import recovery_mail as mail
+    from app.services.recovery_crypto import RecoveryError
+    from test_password_recovery_mail import recovery_settings
+    process=SimpleNamespace(returncode=None,communicate=AsyncMock(return_value=(b'',None)),kill=Mock())
+    async def spawn(*args,**kwargs):
+        assert all('private-token-canary' not in str(a) for a in args)
+        return process
+    async def timeout(coroutine,seconds):
+        assert seconds==15
+        coroutine.close()
+        raise TimeoutError
+    monkeypatch.setattr(mail.asyncio,'create_subprocess_exec',spawn)
+    monkeypatch.setattr(mail.asyncio,'wait_for',timeout)
+    row={'id':uuid4(),'purpose':'reset_link','expires_at':datetime.now(timezone.utc)}
+    with pytest.raises(RecoveryError,match='mail_temporary'):
+        await mail.send_mail(row,{'language':'it','email':'recipient@example.com','token':'private-token-canary'},recovery_settings())
+    process.kill.assert_called_once();assert process.communicate.await_count==1

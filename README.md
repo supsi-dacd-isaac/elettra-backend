@@ -157,12 +157,14 @@ The [final local validation record](docs/turnstile-validation.md) records the
 reviewed revisions, complete frontend checks, backend scope, and runtime status.
 
 The [password recovery contract](docs/password-recovery-contract.md) defines the
-next self-service email recovery feature, including local Mailpit delivery and
+implemented self-service email recovery flow, including local Mailpit delivery and
 the planned `elettra@supsi.ch` sender. The
 [storage foundations](docs/password-recovery-storage.md) supply migration 017,
 fresh-install SQL, ORM and compatible catalogue/grant checks. The
 [mail service](docs/password-recovery-mail.md) adds local Mailpit support and a
-restricted persistent worker. Public recovery APIs and UI remain future steps.
+restricted persistent worker. Public request/confirmation APIs, audit and the
+paired frontend are implemented. See the [verification guide](docs/password-recovery-tests.md)
+and [later rollout sequence](docs/password-recovery-rollout.md).
 
 The [supervision and activity audit contract](docs/supervision-contract.md)
 defines the planned global read-only supervisor, session lifecycle, event

@@ -89,9 +89,10 @@ async def test_credential_change_and_reversion_never_resurrect_a_link(reset_api,
 
 
 @pytest.mark.asyncio
-async def test_two_concurrent_confirmations_have_exactly_one_success(reset_api):
-    x=reset_api;token=await x.link()
-    responses=await asyncio.gather(confirm(x,token),confirm(x,token))
+@pytest.mark.parametrize('same_proof',[True,False])
+async def test_two_concurrent_confirmations_have_exactly_one_success(reset_api,same_proof):
+    x=reset_api;token=await x.link();other=token if same_proof else await x.link()
+    responses=await asyncio.gather(confirm(x,token),confirm(x,other))
     assert sorted(r.status_code for r in responses)==[200,400]
 
 
@@ -103,3 +104,14 @@ async def test_notification_failure_rolls_back_password_proof_and_audit(reset_ap
     assert await x.c.fetchrow('SELECT * FROM public.users WHERE id=$1',x.user)==before
     assert await x.c.fetchval('SELECT consumed_at FROM public.password_reset_tokens') is None
     assert await x.c.fetchval("SELECT count(*) FROM public.audit_events WHERE action='account.password_changed'")==0
+
+
+@pytest.mark.asyncio
+async def test_account_audit_failure_is_generic_and_rolls_back_every_change(reset_api):
+    x=reset_api;token=await x.link();before=await x.c.fetchrow('SELECT * FROM public.users WHERE id=$1',x.user)
+    await x.c.execute("CREATE FUNCTION public.reject_reset_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.action='account.password_changed' THEN RAISE EXCEPTION 'private-audit-canary'; END IF; RETURN NEW; END $$; CREATE TRIGGER reject_reset_audit BEFORE INSERT ON public.audit_events FOR EACH ROW EXECUTE FUNCTION public.reject_reset_audit()")
+    r=await confirm(x,token)
+    assert r.status_code==503 and r.json()['detail']['code']=='password_reset_unavailable' and 'canary' not in r.text
+    assert await x.c.fetchrow('SELECT * FROM public.users WHERE id=$1',x.user)==before
+    assert await x.c.fetchval('SELECT consumed_at FROM public.password_reset_tokens') is None
+    assert await x.c.fetchval("SELECT count(*) FROM public.password_recovery_jobs WHERE purpose='password_changed_notice'")==0

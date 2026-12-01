@@ -56,8 +56,12 @@ class RecoveryConfirm(BaseModel):
 
 
 def get_recovery_settings():
-    config=get_cached_settings().password_recovery
+    from app.core.password_recovery_config import validate_recovery_api
+    root=get_cached_settings()
+    config=root.password_recovery
     if not config.enabled:raise unavailable()
+    try:validate_recovery_api(root)
+    except RuntimeError:raise unavailable() from None
     return config
 
 
@@ -87,7 +91,7 @@ async def request_recovery(data: RecoveryRequest,request:Request,settings=Depend
     except HTTPException as exc:
         await audit.rejected(request,exc,endpoint='password_reset_request',subject=email)
         raise
-    await enqueue_request(db,email,data.language,settings)
+    await enqueue_request(db,str(data.email).strip(),data.language,settings)
     await audit.recovery(request,accepted=True,subject=email)
     return {'status':'accepted','message':'If the address is registered, you will receive an email with instructions.'}
 

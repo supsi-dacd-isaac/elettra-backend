@@ -24,6 +24,15 @@ def test_disabled_recovery_needs_no_mail_or_key_configuration():
     assert not settings.enabled and not settings.encryption_keys
 
 
+@pytest.mark.parametrize('mode',[None,'production','staging'])
+def test_enabled_api_rejects_missing_or_mismatched_captcha_environment(mode):
+    from app.core.password_recovery_config import validate_recovery_api
+    config=SimpleNamespace(password_recovery=recovery_settings(),secret_key='separate-jwt-secret',security_audit=None,
+                           turnstile=SimpleNamespace(mode=mode) if mode else None)
+    with pytest.raises(RuntimeError,match='Turnstile'):validate_recovery_api(config)
+    config.turnstile=SimpleNamespace(mode='local');validate_recovery_api(config)
+
+
 @pytest.mark.parametrize('overrides',[
  {'active_encryption_key':'missing'}, {'encryption_keys':{'k1':'private-secret-canary'}},
  {'public_base_url':'https://evil.invalid/elettra/#token=secret'},
@@ -98,6 +107,7 @@ def test_multipart_mail_has_stable_message_id_and_confirmation_contains_no_link(
     payload={'language':language,'email':'recipient@example.invalid','token':'private-token-canary'}
     message=message_from_string(render_mail(row,payload,settings))
     assert message.is_multipart() and message['Message-ID']==f'<elettra-recovery-{row["id"]}@supsi.ch>'
+    assert message['Date'] is not None and message['Date']==message_from_string(render_mail(row,payload,settings))['Date']
     body=message.get_payload(0).get_payload(decode=True).decode()
     assert '#reset-password?token=private-token-canary' in body
     row['purpose']='password_changed_notice'

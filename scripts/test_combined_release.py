@@ -98,16 +98,17 @@ class IsolatedChecks:
 
     def start(self, name, args):
         self.containers.append(name)
-        command(['docker', 'run', '-d', '--rm', '--pull=never', '--name', name, '--label', f'{LABEL}={self.run_id}',
+        command(['docker', 'run', '-d', '--pull=never', '--name', name, '--label', f'{LABEL}={self.run_id}',
                  '--cpuset-cpus', self.cpus, *args])
 
     def sql(self, statement, database='elettra'):
         return command(['docker', 'exec', '-i', self.pg, 'psql', '-U', 'admin', '-d', database, '-v', 'ON_ERROR_STOP=1', '-At'], data=statement.encode()).stdout.decode().strip()
 
     def database(self):
-        self.start(self.pg, ['--tmpfs', '/var/lib/postgresql:rw,nosuid,nodev,size=768m',
-            '-p', '127.0.0.1::5432', '-p', '127.0.0.1::8000', '-p', '127.0.0.1::80',
-            '-e', 'POSTGRES_USER=admin', '-e', 'POSTGRES_PASSWORD=admin', '-e', 'POSTGRES_DB=elettra', 'postgres:18-alpine'])
+        self.start(self.pg, ['--tmpfs', '/var/lib/postgresql:rw,nosuid,nodev,size=1024m',
+            '-p', '127.0.0.1::5432', '-p', '127.0.0.1::8000', '-p', '127.0.0.1::80', '-p', '127.0.0.1::8025',
+            '-e', 'POSTGRES_USER=admin', '-e', 'POSTGRES_PASSWORD=admin', '-e', 'POSTGRES_DB=elettra', 'postgres:18-alpine', 'postgres',
+            '-c','max_wal_size=128MB','-c','min_wal_size=32MB','-c','checkpoint_timeout=30s'])
         for _ in range(100):
             ready = command(['docker', 'exec', self.pg, 'pg_isready', '-h', '127.0.0.1', '-U', 'admin'], check=False)
             if ready.returncode == 0:
@@ -133,7 +134,7 @@ class IsolatedChecks:
         }
 
     def python_args(self, name, environment):
-        args = ['docker', 'run', '--rm', '--pull=never', '--name', name, '--label', f'{LABEL}={self.run_id}',
+        args = ['docker', 'run', '--pull=never', '--name', name, '--label', f'{LABEL}={self.run_id}',
                 '--cpuset-cpus', self.cpus, '--no-healthcheck', '--network', f'container:{self.pg}', '--user', f'{os.getuid()}:{os.getgid()}',
                 '-v', f'{self.source}:/work/backend', '-v', f'{self.dependencies}:/test-deps:ro',
                 '-v', '/usr/bin/git:/usr/bin/git:ro', '-w', '/work/backend']
@@ -171,7 +172,7 @@ class IsolatedChecks:
             raise RuntimeError('Integration ports must be loopback-only.')
         return 'http://' + binding
 
-    def live(self, frontend):
+    def live(self, frontend, *, recovery=False):
         self.frontend_image = command(['docker', 'image', 'inspect', self.frontend_image_ref, '--format', '{{.Id}}']).stdout.decode().strip()
         self.evidence.update(frontend_image=self.frontend_image,
             frontend_commit=command(['git', '-C', frontend, 'rev-parse', 'HEAD']).stdout.decode().strip())
@@ -182,11 +183,37 @@ class IsolatedChecks:
         # Browser scenarios share a proxy IP and run rapidly. Preserve the real
         # SQL limiter and three-failure challenge, but allow the fixture logins.
         config['auth_counters'] = {'login': {'ip_limit': 200, 'account_limit': 100, 'pair_limit': 100}}
+        if recovery:
+            import base64,secrets
+            config['password_recovery'] = dict(enabled=True, mode='local',
+                public_base_url=self.published_url(80)+'/elettra/',
+                encryption_keys={'k1':base64.b64encode(secrets.token_bytes(32)).decode()},
+                binding_keys={'b1':base64.b64encode(secrets.token_bytes(32)).decode()},
+                active_encryption_key='k1',active_binding_key='b1',
+                mail=dict(transport='mailpit',host='127.0.0.1',port=1025,tls='none'))
         (self.source / 'integration-config.json').write_text(json.dumps(config))
         env['ELETTRA_CONFIG_FILE'] = '/work/backend/integration-config.json'
         env.update({'ELETTRA_INTEGRATION_RUN_ID': self.run_id, 'TURNSTILE_MODE': 'local',
                     'TURNSTILE_SECRET_KEY': '1x0000000000000000000000000000000AA'})
+        if recovery:env['ELETTRA_INTEGRATION_RECOVERY']='1'
         self.python(env, ['-m', 'test_support.integration_live'], 'fixture.log')
+        if recovery:
+            mailpit=f'elettra-integration-mailpit-{self.run_id[:12]}'
+            self.start(mailpit,['--network',f'container:{self.pg}','--read-only','--tmpfs','/tmp:rw,nosuid,nodev,size=32m',
+                '--cap-drop','ALL','-e','MP_MAX_MESSAGES=100','-e','MP_MAX_AGE=1h',
+                'axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e','--allowed-hosts','localhost,127.0.0.1'])
+            for attempt in range(100):
+                try:
+                    with urlopen(self.published_url(8025)+'/api/v1/messages',timeout=1) as response:json.load(response)
+                    break
+                except OSError:
+                    if attempt==99:raise RuntimeError('Disposable Mailpit did not become ready') from None
+                    time.sleep(.1)
+            worker=f'elettra-integration-recoveryworker-{self.run_id[:12]}'
+            worker_env={**env,'DATABASE_URL':'postgresql+asyncpg://elettra_live_recovery_worker:integration-worker-password@127.0.0.1:5432/elettra_live_tests',
+                'PASSWORD_RECOVERY_WORKER_DATABASE_URL':'postgresql+asyncpg://elettra_live_recovery_worker:integration-worker-password@127.0.0.1:5432/elettra_live_tests'}
+            self.containers.append(worker)
+            command([*self.python_args(worker,worker_env)[:2],'-d',*self.python_args(worker,worker_env)[2:],'-m','scripts.password_recovery_worker'])
         minio = f'elettra-integration-minio-{self.run_id[:12]}'
         self.start(minio, ['--network', f'container:{self.pg}', '--tmpfs', '/data:rw,nosuid,nodev,size=128m',
             '-e', 'MINIO_ROOT_USER=integration-access', '-e', 'MINIO_ROOT_PASSWORD=integration-secret',
@@ -248,16 +275,24 @@ for attempt in range(100):
                 time.sleep(.1)
         fixture = json.loads((self.source / 'integration-fixture.json').read_text())
         fixture.update(base_url=base_url, pg_container=self.pg)
+        if recovery:fixture.update(recovery=True,mailpit_url=self.published_url(8025))
         manifest = self.stage / 'manifest.json'
         manifest.write_text(json.dumps(fixture, indent=2) + '\n')
         print('Real API startup, restricted DB role, MinIO and compiled frontend are ready.', flush=True)
         live_env = {**os.environ, 'ELETTRA_INTEGRATION_MANIFEST': str(manifest), 'ELETTRA_INTEGRATION_RUN_ID': self.run_id,
                     'ELETTRA_INTEGRATION_RESULTS': str(self.output / 'browser-results')}
         with (self.output / 'browser.log').open('wb') as log:
-            result = subprocess.run(['npm', '--prefix', str(frontend), 'run', 'test:integration'],
+            result = subprocess.run(['npm', '--prefix', str(frontend), 'run', 'test:integration', *(['--','tests/integration/password-recovery.spec.js'] if recovery else ['--','tests/integration/combined-release.spec.js'])],
                                     env=live_env, stdout=log, stderr=subprocess.STDOUT, check=False)
         if result.returncode:
             raise RuntimeError(f'Live integration failed; see {self.output / "browser.log"}')
+        if recovery:
+            with urlopen(self.published_url(8025)+'/api/v1/messages',timeout=5) as response:
+                messages=json.load(response)['messages']
+            if len(messages)!=8 or not all(to['Address'].endswith('@integration.example.com') for row in messages for to in row['To']):
+                raise RuntimeError('Unexpected disposable recovery mail count or recipient')
+            self.evidence['recovery_mail']={'messages':len(messages),'synthetic_recipients_only':True,'transport':'mailpit','institutional_credentials_used':False}
+            self.save_evidence()
         print('Desktop and mobile integration passed against real API and SQL storage.', flush=True)
 
     def close(self):
@@ -278,7 +313,7 @@ def main():
     parser.add_argument('--backend-image', default='ghcr.io/supsi-dacd-isaac/elettra-backend')
     parser.add_argument('--frontend-image', default='nginx:alpine')
     parser.add_argument('--frontend', type=Path, default=ROOT.parent / 'frontend')
-    parser.add_argument('--suite', choices=('backend', 'live', 'all'), default='all')
+    parser.add_argument('--suite', choices=('backend', 'live', 'recovery', 'all'), default='all')
     parser.add_argument('--output', type=Path, default=Path('/tmp') / f'elettra-integration-results-{uuid.uuid4().hex[:12]}')
     args = parser.parse_args()
     checks = IsolatedChecks(args.output.resolve(), args.backend_image, args.frontend_image)
@@ -290,8 +325,8 @@ def main():
         checks.database()
         if args.suite in ('backend', 'all'):
             checks.backend_suite()
-        if args.suite in ('live', 'all'):
-            checks.live(args.frontend.resolve())
+        if args.suite in ('live', 'recovery', 'all'):
+            checks.live(args.frontend.resolve(),recovery=args.suite=='recovery')
     finally:
         checks.close()
 

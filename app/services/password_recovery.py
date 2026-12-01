@@ -39,7 +39,7 @@ class RecoveryLimiter:
 
 async def enqueue_request(db,email,language,settings):
     try:
-        rows=(await db.execute(select(*USER_COLUMNS).where(func.lower(Users.email)==email).limit(2))).mappings().all()
+        rows=(await db.execute(select(*USER_COLUMNS).where(func.lower(Users.email)==func.lower(email)).limit(2))).mappings().all()
         user=rows[0] if len(rows)==1 else None
         # Same query/envelope/insert/commit path for unknown and known emails.
         dummy=dict(id=UUID(int=0),email=email,password_hash='0'*60,role='analyst',company_id=None)
@@ -116,8 +116,9 @@ async def confirm_reset(db,token,password,confirmation,language,settings,request
         await db.execute(insert(Jobs).values(id=id,user_id=user.id,purpose='password_changed_notice',created_at=created,
             expires_at=created+timedelta(minutes=15),**seal(payload,id,'password_changed_notice',settings)))
         await db.commit()
-    except HTTPException:
+    except HTTPException as exc:
         await db.rollback()
+        if exc.status_code==503:raise unavailable() from None
         raise
     except (SQLAlchemyError,RecoveryError):
         await db.rollback()

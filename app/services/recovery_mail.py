@@ -2,6 +2,8 @@
 import asyncio
 from email.message import EmailMessage
 from email.policy import SMTP,SMTPUTF8
+from email.utils import format_datetime
+from datetime import timedelta
 from html import escape
 import json
 import sys
@@ -22,17 +24,18 @@ def render_mail(row, payload, settings):
     message['From'] = settings.mail.sender
     message['To'] = payload['email']
     message['Message-ID'] = f'<elettra-recovery-{row["id"]}@supsi.ch>'
+    message['Date'] = format_datetime(row.get('created_at',row['expires_at']-timedelta(minutes=15)))
     if row['purpose'] == 'reset_link':
         from urllib.parse import quote
         link = settings.public_base_url + '#reset-password?token=' + quote(payload['token'], safe='')
         expiry = row['expires_at'].isoformat()
         message['Subject'] = words[0]
-        message.set_content(f'{words[1]}:\n{link}\n\n{words[2]} {expiry}\n\n{words[3]}')
-        message.add_alternative(f'<p>{escape(words[1])}: <a href="{escape(link,quote=True)}">{escape(words[1])}</a></p><p>{escape(words[2])} {escape(expiry)}</p><p>{escape(words[3])}</p>', subtype='html')
+        message.set_content(f'{words[1]}:\n{link}\n\n{words[2]} {expiry}\n\n{words[3]}',cte='quoted-printable')
+        message.add_alternative(f'<p>{escape(words[1])}: <a href="{escape(link,quote=True)}">{escape(words[1])}</a></p><p>{escape(words[2])} {escape(expiry)}</p><p>{escape(words[3])}</p>', subtype='html',cte='quoted-printable')
     else:
         message['Subject'] = words[4]
-        message.set_content(words[5])
-        message.add_alternative(f'<p>{escape(words[5])}</p>', subtype='html')
+        message.set_content(words[5],cte='quoted-printable')
+        message.add_alternative(f'<p>{escape(words[5])}</p>', subtype='html',cte='quoted-printable')
     return message.as_string(policy=SMTP if payload['email'].isascii() else SMTPUTF8)
 
 

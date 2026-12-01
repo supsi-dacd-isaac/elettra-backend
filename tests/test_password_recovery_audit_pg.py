@@ -49,3 +49,19 @@ def test_monitoring_metadata_does_not_expose_secrets_or_unregistered_methods():
     assert event_metadata('account.password_changed',{'method':'password_recovery','password':'private'})=={'method':'password_recovery'}
     assert event_metadata('account.password_changed',{'method':'private'})=={}
     assert event_metadata('auth.password_reset_requested',{'endpoint':'password_reset_request','token':'private'})=={'endpoint':'password_reset_request'}
+
+
+@pytest.mark.asyncio
+async def test_accepted_recovery_signal_remains_listed_without_inflating_rejection_metric(recovery):
+    from test_supervision_schema_pg import event
+    from app.core.supervision_config import SupervisionSettings
+    from app.schemas.supervision import OverviewFilters,EventFilters
+    from app.services.supervision import SupervisionReader
+    for action,outcome in [('auth.password_reset_requested','succeeded'),('auth.password_reset_rejected','denied'),('auth.captcha_rejected','denied')]:
+        await event(recovery.connection,category='security',action=action,outcome=outcome,actor_kind='anonymous')
+    async with recovery.admin_sessions() as db:
+        reader=SupervisionReader(db,recovery.admin_sessions,None,None,SupervisionSettings())
+        await reader.initialize()
+        overview=await reader.overview(OverviewFilters())
+        listing=await reader.events(EventFilters(category='security'))
+        assert overview.security_rejections==2 and listing.total==3

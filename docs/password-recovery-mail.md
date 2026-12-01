@@ -72,7 +72,8 @@ python -m scripts.password_recovery_worker --cleanup --apply --batch-size 100
 ```
 
 Cleanup uses its dedicated login and removes only unusable recovery rows in
-bounded batches. Schedule it at least hourly to meet the 24-hour cleanup ceiling.
+bounded batches. Run cleanup at least hourly, repeating bounded batches until empty. Bound each
+run and alert if the remaining backlog would exceed the 24-hour cleanup ceiling.
 No existing audit/business retention or user data is rewritten.
 
 ## Local email without an institutional account
@@ -112,3 +113,14 @@ tracks audit failures. Rejection sampling failures never convert a rejection
 into a success, and a committed request remains accepted if its sampled signal
 cannot be recorded. Password changes, audit, revocations and completion enqueue
 remain one atomic transaction.
+
+The API requires the same environment mode for recovery and Turnstile; missing
+or mismatched CAPTCHA configuration fails startup/readiness and public requests
+closed. Workers do not need a CAPTCHA secret. The Compose worker disables the
+backend image’s HTTP healthcheck because it has no HTTP listener; process restart
+and aggregate queue diagnostics provide its operational signal.
+
+OAuth2 accepts an externally managed bearer token. Token acquisition/refresh is
+not an institutional identity integration in this feature: the deployment must
+rotate/reload it through its existing secret process. IT’s final SMTP method
+remains to be configured and verified when the authorized account is available.

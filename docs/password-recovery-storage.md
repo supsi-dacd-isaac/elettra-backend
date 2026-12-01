@@ -2,9 +2,9 @@
 
 Implements the SQL/ORM foundations of the
 [recovery contract](password-recovery-contract.md) on `codex/password-recovery`.
-No public recovery endpoint, SMTP worker, encryption service or frontend form
-is introduced in this step. Normal application startup keeps recovery disabled;
-mail configuration and feature activation follow in later steps.
+The APIs, mail worker and frontend forms are implemented in the later commits.
+Normal application startup still defaults to recovery disabled; applying SQL
+and enabling a deployment are separate operations described in the rollout guide.
 
 ## SQL integration artifacts
 
