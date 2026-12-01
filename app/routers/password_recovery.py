@@ -11,7 +11,7 @@ from app.core.auth_attempts import PostgresAuthAttemptStore
 from app.core.turnstile import TurnstileVerifier,TurnstileVerificationError
 from app.database import AsyncSessionLocal,get_async_session
 from app.services.security_audit import get_security_audit
-from app.services.password_recovery import RecoveryLimiter,enqueue_request,confirm_reset,unavailable
+from app.services.password_recovery import RecoveryLimiter,enqueue_request,confirm_reset,reset_identity,unavailable
 
 
 class RecoveryRoute(APIRoute):
@@ -47,9 +47,12 @@ class RecoveryRequest(BaseModel):
     language: Literal['en','it','fr','de']='en'
 
 
-class RecoveryConfirm(BaseModel):
+class RecoveryProof(BaseModel):
     model_config=ConfigDict(extra='forbid',hide_input_in_errors=True)
     token: SecretStr=Field(max_length=2048,exclude=True,repr=False)
+
+
+class RecoveryConfirm(RecoveryProof):
     new_password: SecretStr=Field(min_length=1,max_length=1024,exclude=True,repr=False)
     confirm_password: SecretStr=Field(min_length=1,max_length=1024,exclude=True,repr=False)
     language: Literal['en','it','fr','de']='en'
@@ -94,6 +97,22 @@ async def request_recovery(data: RecoveryRequest,request:Request,settings=Depend
     await enqueue_request(db,str(data.email).strip(),data.language,settings)
     await audit.recovery(request,accepted=True,subject=email)
     return {'status':'accepted','message':'If the address is registered, you will receive an email with instructions.'}
+
+
+@router.post('/context')
+async def recovery_context(data:RecoveryProof,request:Request,settings=Depends(get_recovery_settings),
+    limits=Depends(get_recovery_limiter),db=Depends(get_async_session),audit=Depends(get_security_audit)):
+    from app.services.recovery_crypto import token_digest
+    token=data.token.get_secret_value()
+    subject=token_digest(token).hex() if token.isascii() else 'malformed'
+    try:
+        # Context and confirmation share the bounded proof/IP budget.
+        await limits.enforce('confirm',request,subject=subject)
+        return await reset_identity(db,token,settings)
+    except HTTPException as exc:
+        await audit.rejected(request,exc,endpoint='password_reset_confirm',subject=subject)
+        if exc.status_code==400:await audit.recovery(request,accepted=False)
+        raise
 
 
 @router.post('/confirm')

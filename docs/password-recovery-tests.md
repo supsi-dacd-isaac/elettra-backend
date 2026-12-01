@@ -1,5 +1,12 @@
 # Password recovery verification
 
+The password-manager follow-up has a focused gate, without the complete suite:
+`bash scripts/test_supervision_schema.sh --password-recovery-context`.
+It runs request, confirmation and verified-context tests against an isolated
+database with restricted runtime credentials. Context checks cover every role,
+null-agency supervision, expiry/replay/invalidation, account changes, unavailable
+binding keys/storage, response redaction, unchanged users and unconsumed proofs.
+
 All SQL runs own a disposable loopback database with bounded tmpfs, eight CPU
 affinity and automatic cleanup. They never connect to the existing local stack.
 

@@ -1,5 +1,16 @@
 # Password recovery setup and later rollout
 
+## Password-manager account context
+
+The paired frontend obtains the recovered account from
+`POST /auth/password-reset/context`, with the proof only in the JSON body. The
+endpoint returns only its email after checking expiry, consumption, invalidation
+and credential binding. It shares confirmation's bounded IP/proof quota and
+returns `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. Reading the
+context does not consume the proof or change an account. No database migration
+or additional grants are needed. Deploy this compatible backend before the
+frontend that requires context; older email links remain valid.
+
 Implementation and disposable tests do not activate or migrate the existing
 local/staging/production stack. The feature defaults to disabled. The future
 paired release includes backend, frontend, SQL 017 and the separate mail worker.

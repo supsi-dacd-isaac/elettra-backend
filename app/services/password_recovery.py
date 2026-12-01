@@ -63,8 +63,33 @@ def validation_error(reason):
     return HTTPException(422,detail={'code':'password_reset_validation','reason':reason,'message':'Check the new password and confirmation.'})
 
 
+def valid_reset_proof(proof,snap,now,settings):
+    import hmac
+    return bool(proof is not None and snap is not None and not proof.consumed_at and not proof.invalidated_at
+        and proof.expires_at>now and proof.binding_key_version in settings.binding_keys
+        and hmac.compare_digest(bytes(proof.credential_binding).hex(),binding(snap,settings,proof.binding_key_version)))
+
+
+async def reset_identity(db,token,settings):
+    """Identify only the account authorized by a live proof, without consuming it."""
+    import re
+    from app.services.recovery_worker import user_snapshot
+    try:
+        if not re.fullmatch(r'[A-Za-z0-9_-]{43}',token):raise invalid_link()
+        await db.execute(text("SET LOCAL statement_timeout='5s'"))
+        proof=(await db.execute(select(Tokens).where(Tokens.token_hash==token_digest(token)))).scalar_one_or_none()
+        snap=await user_snapshot(db,proof.user_id) if proof is not None else None
+        now=await db.scalar(select(func.clock_timestamp()))
+        if not valid_reset_proof(proof,snap,now,settings):raise invalid_link()
+        return {'email':snap['email']}
+    except (SQLAlchemyError,RecoveryError):
+        raise unavailable() from None
+    finally:
+        await db.rollback()
+
+
 async def confirm_reset(db,token,password,confirmation,language,settings,request,audit):
-    import re,hmac
+    import re
     from app.core.auth import get_password_hash
     from app.schemas.auth import validate_password_strength,validate_password_breach
     from app.services.auth_sessions import lock_user,revoke_sessions
@@ -82,9 +107,7 @@ async def confirm_reset(db,token,password,confirmation,language,settings,request
         proof=(await db.execute(select(Tokens).where(Tokens.token_hash==digest).with_for_update())).scalar_one_or_none()
         now=await db.scalar(select(func.clock_timestamp()))
         snap=await user_snapshot(db,user.id)
-        if (proof is None or proof.consumed_at or proof.invalidated_at or proof.expires_at<=now
-                or proof.binding_key_version not in settings.binding_keys
-                or not hmac.compare_digest(bytes(proof.credential_binding).hex(),binding(snap,settings,proof.binding_key_version))):
+        if not valid_reset_proof(proof,snap,now,settings):
             raise invalid_link()
         if password!=confirmation:raise validation_error('password_mismatch')
         try:encoded=password.encode('utf-8')

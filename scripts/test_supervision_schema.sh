@@ -22,6 +22,7 @@ case "${1:-}" in
   --password-recovery) task_tests+=(tests/test_password_recovery_storage_pg.py tests/test_password_recovery_storage_runtime.py tests/test_global_supervisor_schema_pg.py) ;;
   --password-recovery-mail) task_tests+=(tests/test_password_recovery_mail.py tests/test_password_recovery_mail_pg.py) ;;
   --password-recovery-api) task_tests+=(tests/test_password_recovery_api_pg.py tests/test_password_recovery_confirm_pg.py tests/test_password_recovery_audit_pg.py tests/test_supervision_privacy.py) ;;
+  --password-recovery-context) task_tests=(tests/test_password_recovery_api_pg.py tests/test_password_recovery_confirm_pg.py tests/test_password_recovery_context_pg.py) ;;
   --password-recovery-all) task_tests+=(tests/test_password_recovery_storage_pg.py tests/test_password_recovery_storage_runtime.py tests/test_password_recovery_mail.py tests/test_password_recovery_mail_pg.py tests/test_password_recovery_api_pg.py tests/test_password_recovery_confirm_pg.py tests/test_password_recovery_audit_pg.py tests/test_password_recovery_adversarial_pg.py tests/test_supervision_privacy.py) ;;
   --cleanup) task_tests+=(tests/test_supervision_cleanup_pg.py tests/test_supervision_cleanup_cli.py tests/test_supervision_history_coverage.py) ;;
   *) echo 'Usage: test_supervision_schema.sh [--authorization|--sessions|--work|--api|--cleanup|--global|--global-auth|--global-provisioning|--global-api|--password-recovery|--password-recovery-mail|--password-recovery-api|--password-recovery-all]' >&2; exit 1 ;;
