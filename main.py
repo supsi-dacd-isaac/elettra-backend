@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import uvicorn
 import textwrap
-from app.routers import shift_planner, agency, auth, economic, environmental, gtfs, simulation, supervision, user as user_router, yearly_analysis
+from app.routers import shift_planner, agency, auth, password_recovery, economic, environmental, gtfs, simulation, supervision, user as user_router, yearly_analysis
 from app.core.auth import require_admin
 from app.core.config import get_cached_settings, validate_runtime_secrets
 from app.core.auth_attempts import validate_auth_attempts_schema
@@ -571,6 +571,7 @@ async def supervision_cache_control(request, call_next):
 
 app.include_router(supervision.router, prefix='/api/v1/supervision', tags=['Supervision'])
 app.include_router(auth.router, prefix="/auth", tags=["Authentication"])
+app.include_router(password_recovery.router, prefix="/auth/password-reset", tags=["Password recovery"])
 app.include_router(agency.router, prefix="/api/v1/agency", tags=["Agency"])
 app.include_router(shift_planner.router, prefix="/api/v1/user/shift-planner", tags=["Shift planner"])
 app.include_router(user_router.router, prefix="/api/v1/user", tags=["User"])

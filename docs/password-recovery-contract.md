@@ -379,6 +379,9 @@ backend/frontend/worker deployment, not mixed incompatible revisions. Do not
 run migrations, start Mailpit/workers, change a real user's password, replace
 containers, push or release as part of this documentation step.
 
+The public `GET /auth/password-reset/config` exposes only an enabled boolean;
+it carries no account, transport or queue information and uses no-store headers.
+
 ## Acceptance checks and implementation commits
 
 These are future implementation gates, not tests claimed by this document:

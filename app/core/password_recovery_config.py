@@ -4,14 +4,17 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+from app.core.auth_counter_config import RequestLimitPolicy
 
 RECOVERY_ENV_PATHS = {
     **{f'PASSWORD_RECOVERY_{name.upper()}': (name,) for name in
-       ('enabled','mode','public_base_url','encryption_keys','binding_keys','active_encryption_key','active_binding_key')},
+       ('enabled','mode','public_base_url','encryption_keys','binding_keys','active_encryption_key','active_binding_key','request_global_limit','confirm_global_limit','request_cooldown_seconds')},
     'RECOVERY_MAIL_TRANSPORT': ('mail','transport'),
     **{f'RECOVERY_SMTP_{name.upper()}': ('mail',name) for name in
        ('host','port','tls','sender','username','password','oauth_token')},
 }
+RECOVERY_ENV_PATHS.update({f'PASSWORD_RECOVERY_{kind.upper()}_{field.upper()}': (kind+'_limits',field)
+    for kind in ('request','confirm') for field in ('window_seconds','ip_limit','account_limit','pair_limit')})
 
 
 def consume_recovery_environment(values):
@@ -30,10 +33,11 @@ def consume_recovery_environment(values):
             if path[-1] in {'username','password','oauth_token'} and raw=='':raw=None
             if len(path)==1:existing[path[0]]=raw
             else:
-                mail=existing.get('mail') or {}
+                mail=existing.get(path[0]) or {}
                 if isinstance(mail,RecoveryMailSettings):
                     mail={**mail.model_dump(),'password':mail.password,'oauth_token':mail.oauth_token}
-                mail[path[1]]=raw;existing['mail']=mail
+                elif hasattr(mail,'model_dump'):mail=mail.model_dump()
+                mail[path[1]]=raw;existing[path[0]]=mail
     values['password_recovery']=existing
     return values
 
@@ -87,6 +91,11 @@ class PasswordRecoverySettings(BaseModel):
     active_encryption_key: str = ''
     active_binding_key: str = ''
     mail: RecoveryMailSettings = Field(default_factory=RecoveryMailSettings)
+    request_limits: RequestLimitPolicy=Field(default_factory=lambda:RequestLimitPolicy(window_seconds=3600,ip_limit=20,account_limit=3,pair_limit=3))
+    confirm_limits: RequestLimitPolicy=Field(default_factory=lambda:RequestLimitPolicy(window_seconds=900,ip_limit=30,account_limit=5,pair_limit=5))
+    request_global_limit: int=Field(default=300,gt=0,le=1000)
+    confirm_global_limit: int=Field(default=1000,gt=0,le=1000)
+    request_cooldown_seconds: int=Field(default=60,gt=0,le=3600)
 
     @field_validator('encryption_keys', 'binding_keys')
     @classmethod
