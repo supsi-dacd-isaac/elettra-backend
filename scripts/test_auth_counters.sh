@@ -22,7 +22,7 @@ docker run -d --rm --pull=never --name "$task_container" \
 
 task_ready=false
 for ((task_attempt=0; task_attempt<50; task_attempt++)); do
-  if docker exec "$task_container" pg_isready -U auth_tests -d elettra_auth_tests >/dev/null 2>&1; then
+  if docker exec "$task_container" pg_isready -h 127.0.0.1 -U auth_tests -d elettra_auth_tests >/dev/null 2>&1; then
     task_ready=true
     break
   fi
@@ -37,6 +37,8 @@ task_port="${task_binding##*:}"
 export AUTH_COUNTER_TEST_DATABASE_URL="postgresql://auth_tests:local-counter-tests@127.0.0.1:${task_port}/elettra_auth_tests"
 export ELETTRA_CONFIG_FILE="${task_root}/config/elettra-config.image.yaml"
 export PYTHONPATH="$task_root"
+export AUDIT_HASH_KEY="local-separate-audit-test-key-over-32-characters"
+export AUDIT_HASH_KEY_VERSION="local-test-v1"
 
 # Fixed test paths: --noconftest must never be used to bypass deployment target
 # checks for the general API/database suite. All DB writes here use only the

@@ -1,0 +1,22 @@
+[Unit]
+Description=Bounded Elettra audit and ended-session retention
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=elettra-maintenance
+Group=elettra-maintenance
+StateDirectory=elettra-maintenance
+WorkingDirectory=/var/lib/elettra-maintenance
+Environment=PYTHONPATH=/opt/elettra/backend
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=/etc/elettra/supervision-cleanup.env
+ExecStart=/usr/bin/env /opt/elettra/backend/.venv/bin/python -m scripts.cleanup_supervision --apply --batch-size 1000 --max-batches 10
+TimeoutStartSec=300
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

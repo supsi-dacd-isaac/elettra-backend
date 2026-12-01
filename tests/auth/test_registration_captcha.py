@@ -19,6 +19,7 @@ from app.schemas.auth import UserRegister
 from app.core.turnstile import TurnstileVerifier
 from app.core.turnstile_config import TurnstileSettings
 from test_support.captcha import CAPTCHA_TEST_SECRET, CAPTCHA_TEST_TOKEN, offline_turnstile_verifier
+from test_support.auth_lifecycle import install_auth_fakes
 
 
 class FakeRegistrationSession:
@@ -35,6 +36,10 @@ class FakeRegistrationSession:
         self.events.append("add")
         self.users.append(user)
 
+    async def flush(self):
+        for user in self.users:
+            user.id = user.id or uuid4()
+
     async def commit(self):
         self.events.append("commit")
 
@@ -50,6 +55,7 @@ def registration(monkeypatch):
     database = FakeRegistrationSession(events)
     application = FastAPI()
     application.include_router(auth.router, prefix="/auth")
+    install_auth_fakes(application)
 
     async def session():
         yield database

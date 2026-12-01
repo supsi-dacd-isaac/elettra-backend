@@ -10,6 +10,11 @@ Shared fixtures and environment isolation live in `tests/conftest.py`.
 
 ## Run tests
 
+For the combined CAPTCHA/supervision release, use the
+[disposable full-stack runner](../docs/combined-release-checks.md). It runs the
+complete backend suite and desktop/mobile integration against new PostgreSQL and
+MinIO instances, without contacting or migrating an application deployment.
+
 Use the repository wrapper for a local full run:
 
 ```bash
@@ -129,3 +134,29 @@ See [`README_TESTING.md`](README_TESTING.md) for the local staging target rules.
 - Add a permanent regression with every behavioral fix.
 - Use the `record` fixture only when a module needs the optional structured
   text/JSON report output; ordinary pytest assertions are fully supported.
+
+Retention and restore regressions run with
+`bash scripts/test_supervision_schema.sh --cleanup` on a disposable database.
+Set `SUPERVISION_TEST_POSTGRES_IMAGE=postgres:16-alpine` to verify the CI major.
+See [maintenance](../docs/supervision-maintenance.md) and
+[paired rollout](../docs/captcha-supervision-rollout.md) for operator procedures.
+
+## Global-supervisor storage and full data preservation
+
+`bash scripts/test_supervision_schema.sh --global` runs the guarded migration,
+constraint, privilege, snapshot and copy-runner regressions. Repeat with
+`SUPERVISION_TEST_POSTGRES_IMAGE=postgres:16-alpine`. The separate
+`python scripts/test_global_supervisor_copy.py --backup <protected-custom-backup>
+--output <new-protected-directory>` restores into its own disposable PostgreSQL
+and compares all typed rows, sequences, foreign keys and large objects before/after
+migration 016 and reapplication. It has no deployment DSN input and never applies
+a migration to a live DB. See [the schema contract](../docs/global-supervisor-schema.md).
+
+## Global-supervisor authentication
+
+`bash scripts/test_supervision_schema.sh --global-auth` runs real SQL/HTTP tests
+for global/ordinary/legacy session identity, profile updates, audit rollback,
+CAPTCHA, per-device logout and every unreviewed authenticated route. Repeat with
+`SUPERVISION_TEST_POSTGRES_IMAGE=postgres:16-alpine`. Both auth and supervision
+DB factories are explicitly isolated. See [the auth contract](../docs/global-supervisor-auth.md);
+operator conversion and the remaining UI/monitoring work are later steps.

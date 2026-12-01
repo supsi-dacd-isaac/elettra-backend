@@ -304,6 +304,7 @@ async def test_run_persists_structured_validation_failure(monkeypatch):
     )
 
     class DB:
+        info = {}
         commit = AsyncMock()
         rollback = AsyncMock()
 

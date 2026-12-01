@@ -917,9 +917,11 @@ async def predict_shift_consumption(
     """
     Run the full prediction pipeline for a single prediction run.
     """
-    run = await db.get(PredictionRuns, prediction_run_id)
+    run = await db.get(PredictionRuns, prediction_run_id, with_for_update=True, populate_existing=True)
     if run is None:
         raise ValueError(f"PredictionRun {prediction_run_id} not found")
+    if run.status != 'pending':
+        return
 
     run.status = "running"
     await db.commit()
@@ -938,7 +940,7 @@ async def predict_shift_consumption(
         try:
             await db.rollback()
             run = await db.get(PredictionRuns, prediction_run_id)
-            if run is not None:
+            if run is not None and run.status not in {'completed', 'failed'}:
                 run.status = "failed"
                 run.summary = {"error": str(e)}
                 await db.commit()
@@ -1024,12 +1026,16 @@ async def predict_consumption_jobs(
     run_ids = [run_id for run_id, _ in jobs]
     started = time.perf_counter()
     try:
-        runs = []
-        for run_id, _ in jobs:
-            run = await db.get(PredictionRuns, run_id)
-            if run is None or run.status != 'pending':
+        claimed = {}
+        for run_id, _ in sorted(jobs, key=lambda job: str(job[0])):
+            run = await db.get(PredictionRuns, run_id, with_for_update=True, populate_existing=True)
+            if run is None:
                 raise ValueError(f"Prediction run {run_id} is not pending")
-            runs.append(run)
+            if run.status != 'pending':
+                await db.rollback()
+                return  # A duplicate worker must not fail another worker's jobs.
+            claimed[run_id] = run
+        runs = [claimed[run_id] for run_id, _ in jobs]
         contracts = {(run.model_name, run.prediction_stack, run.auxiliary_estimator_release,
                       run.user_id, run.yearly_analysis_id) for run in runs}
         if len(contracts) != 1:
@@ -1117,7 +1123,7 @@ async def mark_prediction_jobs_failed(jobs, message: str) -> None:
     """Close every still-live row after supervisor timeout/cancellation."""
     async with AsyncSessionLocal() as db:
         for run_id, _packs in jobs:
-            run = await db.get(PredictionRuns, run_id)
+            run = await db.get(PredictionRuns, run_id, with_for_update=True, populate_existing=True)
             if run is not None and run.status in {"pending", "running"}:
                 run.status = "failed"
                 run.completed_at = datetime.now(timezone.utc)

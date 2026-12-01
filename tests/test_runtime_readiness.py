@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from fastapi import Response
+from unittest.mock import AsyncMock
+from datetime import datetime, timezone
 import pytest
 from sqlalchemy.exc import OperationalError
 
@@ -21,6 +23,9 @@ def _use_real_runtime_probes(monkeypatch):
     monkeypatch.setattr(main, "probe_elevation_profiles_store", _REAL_PROFILE_STORE_PROBE)
     monkeypatch.setattr(main, "validate_elevation_jobs_schema", _REAL_SCHEMA_PROBE)
     monkeypatch.setattr(main, "validate_auth_attempts_schema", _REAL_AUTH_SCHEMA_PROBE)
+    # Migration 013 has its own real-PG storage/grants and lifespan tests.
+    # This module's fake catalogue represents the pre-existing readiness probes.
+    monkeypatch.setattr(main, "validate_supervision_schema", AsyncMock(return_value=None))
 
 
 class _ScalarResult:
@@ -44,6 +49,8 @@ class _ScalarResult:
 class _ReadySession:
     async def execute(self, statement, parameters=None):
         sql = str(statement)
+        if 'FROM public.supervision_state' in sql:
+            return _ScalarResult(row=(datetime.now(timezone.utc),))
         if "FROM public.auth_attempt_counters" in sql:
             return _ScalarResult()
         if parameters and parameters.get("table_name"):

@@ -14,6 +14,8 @@ from pydantic import Field, ValidationError, model_validator, ConfigDict, AliasP
 
 from app.core.turnstile_config import TurnstileSettings
 from app.core.auth_counter_config import AuthCounterSettings
+from app.core.security_audit_config import SecurityAuditSettings
+from app.core.supervision_config import SupervisionSettings
 
 import logging
 
@@ -54,13 +56,15 @@ class Settings(BaseSettings):
     secret_key: str = Field(..., validation_alias=AliasPath("auth", "secret_key"))
     algorithm: str = Field(..., validation_alias=AliasPath("auth", "algorithm"))
     access_token_expire_minutes: int = Field(
-        ..., validation_alias=AliasPath("auth", "access_token_expire_minutes")
+        ..., gt=0, validation_alias=AliasPath("auth", "access_token_expire_minutes")
     )
 
     # Optional until the public auth routes are connected in the next steps.
     # A verifier without configuration always refuses verification.
     turnstile: Optional[TurnstileSettings] = None
     auth_counters: AuthCounterSettings = Field(default_factory=AuthCounterSettings)
+    security_audit: Optional[SecurityAuditSettings] = None
+    supervision: SupervisionSettings = Field(default_factory=SupervisionSettings)
 
     # ---- CORS ----
     allowed_origins: List[str] = Field(
@@ -129,6 +133,22 @@ class Settings(BaseSettings):
           - nested "cors": { "origins": "a,b,c" }
         and normalize to list[str].
         """
+        # Consume dotenv's flat audit keys rather than retaining a plaintext
+        # secret in model_extra (Settings otherwise accepts unknown fields).
+        overrides = {}
+        audit_fields = {f'audit_{name}': name for name in
+                        ('hash_key', 'hash_key_version', 'replica_id', 'storage_timeout_seconds')}
+        for key in list(values):
+            field = audit_fields.get(key.casefold())
+            if field:
+                raw = values.pop(key)
+                overrides[field] = os.environ.get(key.upper(), raw)
+        if overrides:
+            existing = values.get('security_audit') or {}
+            if isinstance(existing, SecurityAuditSettings):
+                existing = {**existing.model_dump(), 'hash_key': existing.hash_key}
+            values['security_audit'] = {**existing, **overrides}
+
         # Case 1: top-level flat value (rare, but allow it)
         raw_flat = values.get("allowed_origins")
         if isinstance(raw_flat, str):
@@ -152,9 +172,11 @@ class Settings(BaseSettings):
 # Loader helpers
 # --------------------------------------------------------------------------- #
 
-def load_config_from_file(config_path: str) -> Dict[str, Any]:
+def load_config_from_file(config_path: str, *, strict: bool = False) -> Dict[str, Any]:
     """Load configuration from external file (JSON or YAML)"""
     if not os.path.exists(config_path):
+        if strict:
+            raise ValueError('Configuration file is unavailable.')
         logger.warning(f"Configuration file not found: {config_path}")
         return {}
 
@@ -163,16 +185,26 @@ def load_config_from_file(config_path: str) -> Dict[str, Any]:
             file_extension = Path(config_path).suffix.lower()
 
             if file_extension in [".yml", ".yaml"]:
-                config_data = yaml.safe_load(file) or {}
+                config_data = yaml.safe_load(file)
+                if not strict:
+                    config_data = config_data or {}
                 logger.info("Loaded YAML configuration from: %s", config_path)
             elif file_extension == ".json":
-                config_data = json.load(file) or {}
+                config_data = json.load(file)
+                if not strict:
+                    config_data = config_data or {}
                 logger.info("Loaded JSON configuration from: %s", config_path)
             else:
+                if strict:
+                    raise ValueError('Configuration must be JSON or YAML.')
                 logger.error("Unsupported configuration file format: %s", file_extension)
                 return {}
+        if strict and not isinstance(config_data, dict):
+            raise ValueError('Configuration must be an object.')
         return config_data
     except Exception as e:  # pragma: no cover
+        if strict:
+            raise ValueError('Configuration file is invalid or unreadable.') from None
         logger.error("Error reading configuration file: %s", e)
         return {}
 
@@ -187,7 +219,7 @@ def _set_in_nested(d: Dict[str, Any], path: List[str], value: Any) -> None:
     cur[path[-1]] = value
 
 
-def get_settings() -> Settings:
+def get_settings(*, strict_file: bool = False) -> Settings:
     """
     Locate the configuration file, load it and return a validated Settings
     object. Missing keys raise a ValidationError and stop application startup.
@@ -215,7 +247,7 @@ def get_settings() -> Settings:
             "Set ELETTRA_CONFIG_FILE or place it at 'config/elettra-config.yaml'."
         )
 
-    cfg_dict = load_config_from_file(cfg_path)
+    cfg_dict = load_config_from_file(cfg_path, strict=True) if strict_file else load_config_from_file(cfg_path)
 
     # Explicit environment variable overrides to nested paths
     # (kept minimal for container flexibility)
@@ -257,6 +289,11 @@ def get_settings() -> Settings:
         if raw is not None:
             value = _as_csv_list(raw) if field_name == "allowed_hostnames" else raw
             _set_in_nested(cfg_dict, ["turnstile", field_name], value)
+
+    for field_name in ('hash_key', 'hash_key_version', 'replica_id', 'storage_timeout_seconds'):
+        env_key = f'AUDIT_{field_name.upper()}'
+        if env_key in os.environ:
+            _set_in_nested(cfg_dict, ['security_audit', field_name], os.environ[env_key])
 
     for kind in ("login", "register", "email_check"):
         for field_name in ("window_seconds", "ip_limit", "account_limit", "pair_limit"):

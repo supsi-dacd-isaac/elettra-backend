@@ -24,6 +24,9 @@ from app.models import (
 )
 from app.core.auth import get_current_user, require_admin, get_password_hash
 from app.core.rate_limit import SlidingWindowRateLimiter
+from app.services.security_audit import get_security_audit
+from app.services.auth_sessions import revoke_sessions
+from app.routers.auth import commit_account
 
 router = APIRouter()
 
@@ -119,7 +122,7 @@ async def read_users(
 ):
     result = await db.execute(
         select(Users)
-        .where(Users.company_id == current_user.company_id)
+        .where(Users.company_id == current_user.company_id, Users.role != "supervisor")
         .order_by(Users.email.asc(), Users.id.asc())
         .offset(skip)
         .limit(limit)
@@ -137,6 +140,7 @@ async def read_user(
         select(Users).where(
             Users.id == user_id,
             Users.company_id == current_user.company_id,
+            Users.role != "supervisor",
         )
     )
     user = result.scalar_one_or_none()
@@ -146,9 +150,11 @@ async def read_user(
 
 @router.post("/users/", response_model=UsersRead)
 async def create_user(
+    request: Request,
     user: UsersCreate,
     db: AsyncSession = Depends(get_async_session),
     current_user: Users = Depends(require_admin),
+    audit=Depends(get_security_audit),
 ):
     if user.company_id != current_user.company_id:
         raise HTTPException(
@@ -171,28 +177,36 @@ async def create_user(
 
     db_user = Users(**user_data)
     db.add(db_user)
-    await db.commit()
+    await db.flush()
+    await audit.activity(db, request, db_user, 'account.created', actor=current_user)
+    await commit_account(db, audit)
     await db.refresh(db_user)
     return db_user
 
 @router.put("/users/{user_id}", response_model=UsersRead)
 async def update_user(
+    request: Request,
     user_id: UUID,
     user_update: UsersUpdate,
     db: AsyncSession = Depends(get_async_session),
     current_user: Users = Depends(require_admin),
+    audit=Depends(get_security_audit),
 ):
     result = await db.execute(
         select(Users).where(
             Users.id == user_id,
             Users.company_id == current_user.company_id,
+            Users.role != "supervisor",
         )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     db_user = result.scalar_one_or_none()
     if db_user is None:
         raise HTTPException(status_code=404, detail="User not found")
 
     update_data = user_update.model_dump(exclude_unset=True)
+    previous_email, previous_role = db_user.email, db_user.role
     if db_user.id == current_user.id and "role" in update_data:
         raise HTTPException(
             status_code=400,
@@ -213,7 +227,20 @@ async def update_user(
     for field, value in update_data.items():
         setattr(db_user, field, value)
 
-    await db.commit()
+    reason = ('password_changed' if 'password_hash' in update_data else
+              'identity_changed' if db_user.email != previous_email else
+              'role_changed' if db_user.role != previous_role else None)
+    if reason:
+        await revoke_sessions(db, db_user, request, audit, reason, actor=current_user)
+    if db_user.role != previous_role:
+        await audit.activity(db, request, db_user, 'account.role_changed', actor=current_user,
+                             metadata={'previous_role': previous_role, 'role': db_user.role})
+    if 'password_hash' in update_data:
+        await audit.activity(db, request, db_user, 'account.password_changed', actor=current_user)
+    if update_data:
+        fields = sorted('password' if k == 'password_hash' else k for k in update_data)
+        await audit.activity(db, request, db_user, 'account.updated', actor=current_user, metadata={'changed_fields': fields})
+    await commit_account(db, audit)
     await db.refresh(db_user)
     return db_user
 

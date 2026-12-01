@@ -67,7 +67,8 @@ async def mark_worker_failed(run_id: UUID, message: str) -> None:
     from app.models import OptimizationRuns
 
     async with AsyncSessionLocal() as db:
-        run = await db.get(OptimizationRuns, run_id)
+        db.info['simulation_failure_reason'] = 'worker_failed'
+        run = await db.get(OptimizationRuns, run_id, with_for_update=True, populate_existing=True)
         if run is not None and run.status not in {"completed", "failed"}:
             run.status = "failed"
             run.completed_at = datetime.now(timezone.utc)

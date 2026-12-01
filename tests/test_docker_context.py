@@ -48,3 +48,44 @@ def test_clean_docker_context_contains_a_non_secret_runtime_config() -> None:
         "cp /app/config/elettra-config.image.yaml "
         "/app/config/elettra-config.docker.yaml"
     ) in dockerfile
+
+
+def test_operator_commands_and_incremental_migrations_ship_without_dev_scripts():
+    repository = Path(__file__).resolve().parents[1]
+    rules = set((repository/'.dockerignore').read_text().splitlines())
+    for directory in ('scripts', 'db', 'db/migrations', 'ops'):
+        assert '!'+directory+'/' in rules
+        assert directory+'/**' in rules
+    for name in ('scripts/manage_supervisor.py', 'scripts/activate_session_auth.py', 'scripts/cleanup_supervision.py',
+                 'db/migrations/012_auth_attempt_counters.sql', 'db/migrations/013_supervision_schema.sql',
+                 'db/migrations/014_simulation_audit_operation.sql', 'db/migrations/015_supervision_history_floors.sql', 'db/migrations/016_global_supervisor_storage.sql',
+                 'ops/revoke_restored_sessions.sql', 'ops/enforce_global_supervisors.sql'):
+        assert (repository/name).is_file()
+        assert '!'+name in rules
+    assert '!scripts/**' not in rules and '!ops/**' not in rules
+    assert '!ops/supervision-cleanup.env.example' not in rules
+
+
+def test_compose_separates_maintenance_credentials_and_previews_by_default():
+    import yaml
+    repository = Path(__file__).resolve().parents[1]
+    services = yaml.safe_load((repository/'docker-compose.supervision.yml').read_text())['services']
+    app, maintenance = services['app'], services['supervision-maintenance']
+    assert 'SUPERVISION_MAINTENANCE_DATABASE_URL' not in app['environment']
+    assert 'AUDIT_HASH_KEY' in app['environment'] and 'AUDIT_HASH_KEY_VERSION' in app['environment']
+    assert maintenance['profiles'] == ['supervision-maintenance']
+    assert maintenance['entrypoint'] == ['python','-m','scripts.cleanup_supervision'] and maintenance['command'] == []
+    assert set(maintenance['environment']) == {'SUPERVISION_MAINTENANCE_DATABASE_URL','ELETTRA_CONFIG_FILE','PYTHONDONTWRITEBYTECODE'}
+    assert maintenance['read_only'] and maintenance['restart'] == 'no'
+    assert all(volume.endswith(':ro') for volume in maintenance['volumes'])
+
+
+def test_nonrecursive_context_directories_exclude_unlisted_children():
+    repository = Path(__file__).resolve().parents[1]
+    rules = (repository / ".dockerignore").read_text().splitlines()
+    for directory in ("LICENSES", "docs", "simulation", "elettra_core",
+                      "elettra_core/data", "config", "scripts", "db", "db/migrations", "ops"):
+        parent = rules.index("!" + directory + "/")
+        exclusion = rules.index(directory + "/**")
+        assert exclusion == parent + 1
+        assert any(rule.startswith("!" + directory + "/") for rule in rules[exclusion + 1:])

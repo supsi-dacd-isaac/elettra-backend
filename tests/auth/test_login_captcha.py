@@ -17,6 +17,7 @@ from app.core.turnstile import TurnstileVerificationError
 from app.routers import auth
 from app.schemas.auth import UserLogin
 from test_support.captcha import CAPTCHA_TEST_TOKEN
+from test_support.auth_lifecycle import install_auth_fakes
 
 
 @pytest.fixture
@@ -44,6 +45,7 @@ def login_case(monkeypatch):
     monkeypatch.setattr(auth, "authenticate_user", authenticate)
     application = FastAPI()
     application.include_router(auth.router, prefix="/auth")
+    install_auth_fakes(application)
     limits = SimpleNamespace(enforce=AsyncMock(return_value=None))
     application.dependency_overrides[auth.get_auth_rate_limiter] = lambda: limits
     application.dependency_overrides[auth.get_login_protection] = lambda: protection
@@ -71,15 +73,16 @@ def test_login_token_is_optional_write_only_and_not_dumped_or_printed():
 
 
 @pytest.mark.asyncio
-async def test_clean_login_needs_no_provider_and_commits_reset_before_token(login_case, monkeypatch):
+async def test_clean_login_needs_no_provider_and_commits_before_returning_token(login_case, monkeypatch):
     def token(**kwargs):
-        assert login_case.events[-1] == "commit"
+        assert login_case.events[-1] == "open"
         return "synthetic-jwt"
 
     monkeypatch.setattr(auth, "create_access_token", token)
     response = await post(login_case)
     assert response.status_code == 200
     assert response.json() == {"access_token": "synthetic-jwt", "token_type": "bearer"}
+    assert login_case.events[-1] == 'commit'
     login_case.captcha.verify.assert_not_awaited()
     login_case.window.clear.assert_awaited_once()
     login_case.window.record_failure.assert_not_awaited()
@@ -192,7 +195,10 @@ async def test_storage_errors_at_every_phase_fail_closed_without_driver_details(
     response = await post(login_case)
     assert response.status_code == 503
     assert "private-driver-details" not in response.text
-    mint.assert_not_called()
+    if phase == 'commit':
+        mint.assert_called_once()
+    else:
+        mint.assert_not_called()
 
 
 @pytest.mark.asyncio

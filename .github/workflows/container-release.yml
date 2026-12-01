@@ -38,7 +38,10 @@ jobs:
       ELETTRA_TESTING: "1"
       DATABASE_URL: postgresql+asyncpg://admin:admin@127.0.0.1:5432/elettra
       AUTH_COUNTER_TEST_DATABASE_URL: postgresql://admin:admin@127.0.0.1:5432/elettra_auth_tests
+      SUPERVISION_TEST_DATABASE_URL: postgresql://admin:admin@127.0.0.1:5432/elettra_supervision_tests
       APP_SECRET_KEY: ci-release-test-secret-key
+      AUDIT_HASH_KEY: ci-separate-audit-pseudonym-test-secret-key
+      AUDIT_HASH_KEY_VERSION: ci-v1
       TEST_LOGIN_EMAIL: ci-release@example.com
       TEST_LOGIN_PASSWORD: CI-release-gate_Str0ng!
       TEST_AGENCY_ID: 11111111-1111-4111-8111-111111111111
@@ -99,6 +102,8 @@ jobs:
         run: |
           psql -h 127.0.0.1 -U admin -d elettra -v ON_ERROR_STOP=1 \
             -c 'CREATE DATABASE elettra_auth_tests'
+          psql -h 127.0.0.1 -U admin -d elettra -v ON_ERROR_STOP=1 \
+            -c 'CREATE DATABASE elettra_supervision_tests'
           psql -h 127.0.0.1 -U admin -d elettra \
             -v ON_ERROR_STOP=1 -f db/elettra_schema_init.sql
           psql -h 127.0.0.1 -U admin -d elettra \
@@ -273,7 +278,13 @@ jobs:
           assert get_cached_settings().app_version == os.environ["EXPECTED_APP_VERSION"]
           assert Path("/etc/elettra-core-image-commit").read_text().strip() == os.environ["EXPECTED_CORE_COMMIT"]
           assert platform.machine() == {"amd64": "x86_64", "arm64": "aarch64"}[os.environ["EXPECTED_ARCH"]]
-          print("Verified native image version, architecture and frozen core")
+          for module in ("scripts.manage_supervisor", "scripts.activate_session_auth", "scripts.cleanup_supervision"):
+              subprocess.run([sys.executable, "-m", module, "--help"], check=True, capture_output=True, timeout=20)
+          for migration in ("012_auth_attempt_counters.sql", "013_supervision_schema.sql", "014_simulation_audit_operation.sql", "015_supervision_history_floors.sql", "016_global_supervisor_storage.sql"):
+              assert (Path("/app/db/migrations") / migration).is_file()
+          assert Path("/app/ops/revoke_restored_sessions.sql").is_file()
+          assert Path("/app/ops/enforce_global_supervisors.sql").is_file()
+          print("Verified native image version, architecture, frozen core and operator tools")
           '
 
       - name: Export verified image digest

@@ -89,7 +89,18 @@ Create the ignored local configuration from the non-secret image baseline:
 
 ```bash
 cp config/elettra-config.image.yaml config/elettra-config.docker.yaml
-docker compose up --build db minio minio-create-bucket app
+docker compose up -d db minio minio-create-bucket
+```
+
+Before starting the API, follow the paired rollout runbook to apply any missing
+migrations, create the restricted runtime login, configure keys and activate
+session authentication. The default database owner is not a valid API identity.
+With the required process environment/configuration prepared, start the app with
+both overlays:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.turnstile.yml \
+  -f docker-compose.supervision.yml up --build app
 ```
 
 The default compose mapping exposes:
@@ -145,6 +156,36 @@ Compose overlay, repeatable live local check, and later deployment sequence.
 The [final local validation record](docs/turnstile-validation.md) records the
 reviewed revisions, complete frontend checks, backend scope, and runtime status.
 
+The [supervision and activity audit contract](docs/supervision-contract.md)
+defines the planned global read-only supervisor, session lifecycle, event
+register, retention and API boundaries for the combined CAPTCHA/supervision
+release. [Global inspection APIs](docs/supervision-api.md) are now implemented;
+the dashboard remains a later step.
+
+[Migration 013](docs/supervision-schema.md) now supplies the database foundations
+for that contract. This backend revision requires it and a restricted application
+database login before startup; owner/superuser runtime connections are rejected.
+The [work activity implementation](docs/work-audit.md) additionally requires
+migration 014 for durable simulation-operation correlation and immutable guards.
+The migration does not activate monitoring or change JWT/CAPTCHA behavior.
+
+[Supervisor authorization](docs/supervisor-permissions.md) enforces an explicit
+read-only route allowlist and protects supervisor accounts from agency
+administration. [Session-bound authentication](docs/auth-sessions.md) now records
+logins/security events and revokes sessions on logout or credential/role changes.
+Configure a dedicated `AUDIT_HASH_KEY`/`AUDIT_HASH_KEY_VERSION` and perform the
+documented one-way operator activation before starting this revision. Operator
+provisioning is transactional and audited. The agency-independent follow-up adds
+[global-supervisor creation/conversion](docs/global-supervisor-provisioning.md),
+with preserved historical attribution and
+[global monitoring APIs](docs/global-supervisor-monitoring.md) with the
+[paired frontend](docs/global-supervisor-frontend.md) and the
+[final verification gate](docs/global-supervisor-verification.md). The
+[coordinated local cutover](docs/global-supervisor-cutover.md) is complete.
+Work changes and simulation lifecycle
+events now commit with their business state, including background/restart paths;
+the dedicated inspection APIs expose saved data without computation.
+
 ## Current HVAC policy
 
 New feasibility and yearly runs record the auxiliary-energy policy used for
@@ -193,7 +234,30 @@ See:
 - [Database schema updates](docs/database-schema-updates.md)
 - [GTFS datasets](docs/gtfs-datasets.md)
 
+## Supervision operations
+
+The accepted [agency-independent supervisor contract](docs/global-supervisor-contract.md)
+defines the implemented update and its entire-database compatibility requirements.
+Contract, [storage preparation](docs/global-supervisor-schema.md) and
+[global authentication/audit](docs/global-supervisor-auth.md) and
+[operator provisioning/conversion](docs/global-supervisor-provisioning.md) and
+[global monitoring](docs/global-supervisor-monitoring.md) and the
+[paired frontend](docs/global-supervisor-frontend.md) and
+[final verification](docs/global-supervisor-verification.md) are implemented;
+the [local cutover](docs/global-supervisor-cutover.md) is complete on schema 016
+with the final global-supervisor constraint. Staging, production and the combined
+release remain separate, later operations.
+
+[Retention maintenance](docs/supervision-maintenance.md) uses a separate database
+identity and bounded, preview-first cleanup. The
+[paired CAPTCHA/supervision rollout](docs/captcha-supervision-rollout.md) documents
+cutover, scheduling, supervisor provisioning and audited restore/rollback.
+
 ## Tests
+
+The combined CAPTCHA/supervision verification workflow is documented in
+[`docs/combined-release-checks.md`](docs/combined-release-checks.md). It includes
+a disposable full-stack runner and the complete frontend regression gate.
 
 The full release gate is the pytest suite:
 

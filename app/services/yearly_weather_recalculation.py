@@ -736,7 +736,9 @@ async def recalculate_yearly_analysis(
     explicit_mapping: Mapping[str, Any] | None,
     resume: bool,
 ) -> bool:
+    from app.services.work_audit import bind_system_work
     async with AsyncSessionLocal() as db:
+        operation_id = bind_system_work(db)
         analysis = await db.get(YearlyAnalysis, analysis_id)
         if analysis is None:
             raise ValueError(f"yearly analysis {analysis_id} not found")
@@ -829,6 +831,7 @@ async def recalculate_yearly_analysis(
                     k=len(calendar), temperature_c=scenario['temperature'], occurrences=len(inputs['cluster_dates']),
                     start_time=binding.start_time, end_time=binding.end_time, window_timezone='UTC')
                 new_context.update(hvac_inputs=inputs, hvac_input_fingerprint=fingerprint(inputs))
+            db.info['audit_parent_run'] = old_run
             new_run = PredictionRuns(
                 user_id=old_run.user_id,
                 shift_id=old_run.shift_id,
@@ -873,6 +876,7 @@ async def recalculate_yearly_analysis(
     async with AsyncSessionLocal() as db:
         analysis = await db.get(YearlyAnalysis, analysis_id)
         revision = await db.get(YearlyAnalysisWeatherRevisions, revision_id)
+        bind_system_work(db, operation_id)
         if analysis is None or revision is None:
             raise ValueError("analysis or recalculation revision disappeared")
         old_runs = await _completed_runs(db, analysis.id)
@@ -963,7 +967,9 @@ async def recalculate_all_yearly_analyses(
 async def rollback_yearly_analyses_for_series(series_id: UUID) -> None:
     """Restore the latest completed yearly-analysis revision for a series."""
 
+    from app.services.work_audit import bind_system_work
     async with AsyncSessionLocal() as db:
+        bind_system_work(db)
         result = await db.execute(
             select(YearlyAnalysisWeatherRevisions)
             .where(

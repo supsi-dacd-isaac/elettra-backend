@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased] — CAPTCHA and supervision
+
+- Require verified CAPTCHA for registration and conditional login after repeated failures, with shared PostgreSQL request/failure counters and bounded provider handling.
+- Bind access tokens to revocable sessions; logout, password/email/role/agency changes and operator actions invalidate the applicable sessions.
+- Add the read-only supervisor role, cross-agency monitoring, committed account/work/simulation audit events and sanitized saved-work inspection.
+- Add bounded retention maintenance with separate credentials, monotonic history coverage and audited restore-session invalidation.
+- Include reviewed operational tools in runtime images and exclude unlisted local configuration/development files from their Docker build context.
+- Upgrade existing 1.9.0 databases with migrations 012–015, configure separate JWT/audit/CAPTCHA credentials, and perform the coordinated session-auth cutover. Pair with the frontend's combined CAPTCHA/supervision release; versions and deployment follow the reviewed rollout runbook.
+
 ## [1.9.0] - 2026-11-24
 
 - Add sequential vehicle-block planning and weekday-aware feasibility. Preserve service trips, empty transfers and intermediate depot stays in the saved programme.

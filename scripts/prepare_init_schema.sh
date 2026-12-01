@@ -67,6 +67,9 @@ WHERE NOT EXISTS (SELECT 1 FROM public.gtfs_calendar WHERE service_id = 'auxilia
 
 EOF
 
+# Keep regeneration stable and avoid the here-document's trailing blank line.
+sed -i '${/^$/d;}' "$OUTPUT_SCHEMA"
+
 echo "✓ Created $OUTPUT_SCHEMA"
 echo "  - Removed pg_dump metadata"
 echo "  - Removed explicit ownership statements (will inherit from connection user)"

@@ -24,9 +24,11 @@ async def execute(run_id: UUID) -> None:
     logging.getLogger(__name__).info('Starting worker with %d solver threads', execution['threads'])
     try:
         async with AsyncSessionLocal() as db:
-            run = await db.get(OptimizationRuns, run_id)
-            if run is None or run.status != "pending":
+            run = await db.get(OptimizationRuns, run_id, with_for_update=True, populate_existing=True)
+            if run is None:
                 raise ValueError("Worker requires a pending optimization")
+            if run.status != 'pending':
+                return  # Another worker already claimed or completed this run.
             run.status = "running"
             run.results = {"execution": execution}
             await db.commit()

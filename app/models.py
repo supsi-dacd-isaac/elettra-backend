@@ -7,6 +7,12 @@ from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Double, Enum, F
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
+from app.core.supervision_definitions import (
+    AUDIT_ACTIONS, SECURITY_ACTIONS, SESSION_END_REASONS, STORED_ROLES,
+    WORK_CONTEXT_CHECK, USER_AGENCY_CHECK, SESSION_AGENCY_CHECK,
+    PROVENANCE_RESOURCE_KINDS, PROVENANCE_BASIS, sql_text_array,
+)
+
 class Base(DeclarativeBase):
     pass
 
@@ -222,24 +228,175 @@ class AuthAttemptCounters(Base):
     expires_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class SupervisionState(Base):
+    __tablename__ = 'supervision_state'
+    __table_args__ = (
+        PrimaryKeyConstraint('id', name='supervision_state_pkey'),
+        CheckConstraint('id', name='supervision_state_singleton_check'),
+        CheckConstraint('schema_version = 1', name='supervision_state_version_check'),
+        CheckConstraint('activated_at IS NULL OR activated_at >= installed_at', name='supervision_state_activation_check'),
+        {'schema': 'public'},
+    )
+
+    id: Mapped[bool] = mapped_column(Boolean, primary_key=True, server_default=text('true'))
+    schema_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text('1'))
+    installed_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('clock_timestamp()'))
+    activated_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+    activity_history_from: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+    security_history_from: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+    sessions_history_from: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+
+
+class AuthSessions(Base):
+    """Login snapshots intentionally survive deletion of users and agencies."""
+
+    __tablename__ = 'auth_sessions'
+    __table_args__ = (
+        PrimaryKeyConstraint('id', name='auth_sessions_pkey'),
+        CheckConstraint('agency_name_at_login IS NULL OR char_length(btrim(agency_name_at_login)) > 0', name='auth_sessions_agency_name_check'),
+        CheckConstraint(SESSION_AGENCY_CHECK, name='auth_sessions_agency_context_check'),
+        CheckConstraint(f'role_at_login IS NULL OR role_at_login = ANY ({sql_text_array(STORED_ROLES)})', name='auth_sessions_role_check'),
+        CheckConstraint('expires_at > created_at', name='auth_sessions_expiry_check'),
+        CheckConstraint('last_seen_at >= created_at AND last_seen_at <= expires_at', name='auth_sessions_seen_check'),
+        CheckConstraint(
+            '(ended_at IS NULL AND end_reason IS NULL) OR '
+            '(ended_at IS NOT NULL AND ended_at >= created_at AND end_reason IS NOT NULL '
+            f'AND end_reason = ANY ({sql_text_array(SESSION_END_REASONS)}))',
+            name='auth_sessions_end_check',
+        ),
+        Index('auth_sessions_user_created_idx', 'user_id', text('created_at DESC'), text('id DESC')),
+        Index('auth_sessions_agency_created_idx', 'agency_id_at_login', text('created_at DESC'), text('id DESC')),
+        Index('auth_sessions_active_seen_idx', 'user_id', text('last_seen_at DESC'), postgresql_where=text('ended_at IS NULL')),
+        Index('auth_sessions_expiry_idx', 'expires_at'),
+        Index('auth_sessions_retention_idx', text('LEAST(expires_at, ended_at)')),
+        {'schema': 'public'},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    agency_id_at_login: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid, nullable=True)
+    agency_name_at_login: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    role_at_login: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('clock_timestamp()'))
+    expires_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False)
+    last_seen_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('clock_timestamp()'))
+    ended_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+    end_reason: Mapped[Optional[str]] = mapped_column(String(32))
+
+
+class SupervisionAgencyProvenance(Base):
+    """Operator-captured legacy attribution; independent of audit retention/FKs."""
+
+    __tablename__ = 'supervision_agency_provenance'
+    __table_args__ = (
+        PrimaryKeyConstraint('resource_kind', 'resource_id', name='supervision_agency_provenance_pkey'),
+        CheckConstraint(f'resource_kind = ANY ({sql_text_array(PROVENANCE_RESOURCE_KINDS)})', name='supervision_agency_provenance_kind_check'),
+        CheckConstraint('char_length(btrim(agency_name)) > 0', name='supervision_agency_provenance_name_check'),
+        CheckConstraint(f"basis = '{PROVENANCE_BASIS}'", name='supervision_agency_provenance_basis_check'),
+        Index('supervision_agency_provenance_owner_idx', 'owner_user_id', 'resource_kind', 'resource_id'),
+        Index('supervision_agency_provenance_operation_idx', 'operation_id'),
+        {'schema': 'public'},
+    )
+
+    resource_kind: Mapped[str] = mapped_column(Text, nullable=False)
+    resource_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    owner_user_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    agency_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    agency_name: Mapped[str] = mapped_column(String(500), nullable=False)
+    operation_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    captured_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('clock_timestamp()'))
+    basis: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'owner_affiliation_before_global_scope'"))
+
+
+class AuditEvents(Base):
+    """No FK or ORM cascade may erase historical identities or resource IDs."""
+
+    __tablename__ = 'audit_events'
+    __table_args__ = (
+        PrimaryKeyConstraint('id', name='audit_events_pkey'),
+        UniqueConstraint('deduplication_key', name='audit_events_deduplication_key_key'),
+        CheckConstraint('schema_version = 1', name='audit_events_version_check'),
+        CheckConstraint("category = ANY (ARRAY['activity'::text, 'security'::text])", name='audit_events_category_check'),
+        CheckConstraint(f'action = ANY ({sql_text_array(AUDIT_ACTIONS)})', name='audit_events_action_check'),
+        CheckConstraint(f"(category = 'security') = (action = ANY ({sql_text_array(SECURITY_ACTIONS)}))", name='audit_events_action_category_check'),
+        CheckConstraint("outcome = ANY (ARRAY['succeeded'::text, 'failed'::text, 'denied'::text])", name='audit_events_outcome_check'),
+        CheckConstraint(
+            "(actor_kind = 'user' AND actor_user_id IS NOT NULL AND actor_role IS NOT NULL "
+            f'AND actor_role = ANY ({sql_text_array(STORED_ROLES)})) OR '
+            "(actor_kind = ANY (ARRAY['anonymous'::text, 'system'::text]) AND actor_user_id IS NULL "
+            'AND actor_role IS NULL AND actor_agency_id IS NULL AND actor_agency_name IS NULL AND session_id IS NULL)',
+            name='audit_events_actor_check',
+        ),
+        CheckConstraint('(actor_agency_id IS NULL) = (actor_agency_name IS NULL)', name='audit_events_actor_agency_check'),
+        CheckConstraint('(resource_agency_id IS NULL) = (resource_agency_name IS NULL)', name='audit_events_resource_agency_check'),
+        CheckConstraint("jsonb_typeof(metadata) = 'object' AND octet_length(metadata::text) <= 8192", name='audit_events_metadata_check'),
+        CheckConstraint("subject_hash IS NULL OR subject_hash ~ '^[0-9a-f]{64}$'", name='audit_events_subject_hash_check'),
+        CheckConstraint("ip_hash IS NULL OR ip_hash ~ '^[0-9a-f]{64}$'", name='audit_events_ip_hash_check'),
+        CheckConstraint(
+            '((subject_hash IS NOT NULL OR ip_hash IS NOT NULL) AND hash_key_version IS NOT NULL AND char_length(btrim(hash_key_version)) > 0) '
+            'OR (subject_hash IS NULL AND ip_hash IS NULL AND hash_key_version IS NULL)',
+            name='audit_events_hash_version_check',
+        ),
+        CheckConstraint('char_length(btrim(deduplication_key)) > 0', name='audit_events_deduplication_check'),
+        Index('audit_events_occurred_idx', text('occurred_at DESC'), text('id DESC')),
+        Index('audit_events_actor_idx', 'actor_user_id', text('occurred_at DESC'), text('id DESC')),
+        Index('audit_events_owner_idx', 'owner_user_id', text('occurred_at DESC'), text('id DESC')),
+        Index('audit_events_agency_idx', 'resource_agency_id', text('occurred_at DESC'), text('id DESC')),
+        Index('audit_events_actor_agency_idx', 'actor_agency_id', text('occurred_at DESC'), text('id DESC')),
+        Index('audit_events_resource_idx', 'resource_type', 'resource_id', text('occurred_at DESC'), text('id DESC')),
+        Index('audit_events_session_idx', 'session_id', text('occurred_at DESC'), text('id DESC')),
+        Index('audit_events_operation_idx', 'operation_id', text('occurred_at DESC'), text('id DESC')),
+        Index('audit_events_retention_idx', 'category', 'occurred_at'),
+        {'schema': 'public'},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
+    schema_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text('1'))
+    occurred_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('clock_timestamp()'))
+    recorded_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('clock_timestamp()'))
+    category: Mapped[str] = mapped_column(String(16), nullable=False)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    outcome: Mapped[str] = mapped_column(String(16), nullable=False)
+    actor_kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    actor_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    actor_role: Mapped[Optional[str]] = mapped_column(String(16))
+    actor_agency_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    actor_agency_name: Mapped[Optional[str]] = mapped_column(String(500))
+    owner_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    resource_agency_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    resource_agency_name: Mapped[Optional[str]] = mapped_column(String(500))
+    resource_type: Mapped[Optional[str]] = mapped_column(String(64))
+    resource_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    session_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    request_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    operation_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    reason_code: Mapped[Optional[str]] = mapped_column(String(100))
+    event_metadata: Mapped[dict] = mapped_column('metadata', JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    subject_hash: Mapped[Optional[str]] = mapped_column(String(64))
+    ip_hash: Mapped[Optional[str]] = mapped_column(String(64))
+    hash_key_version: Mapped[Optional[str]] = mapped_column(String(32))
+    deduplication_key: Mapped[str] = mapped_column(String(200), nullable=False)
+
+
 class Users(Base):
     __tablename__ = 'users'
     __table_args__ = (
-        CheckConstraint("role = ANY (ARRAY['admin'::text, 'analyst'::text, 'viewer'::text])", name='users_role_check'),
+        CheckConstraint(f'role = ANY ({sql_text_array(STORED_ROLES)})', name='users_role_check'),
+        CheckConstraint(USER_AGENCY_CHECK, name='users_agency_check'),
         ForeignKeyConstraint(['company_id'], ['gtfs_agencies.id'], ondelete='CASCADE', name='users_gtfs_agencies_id_fkey'),
         PrimaryKeyConstraint('id', name='users_pkey'),
         UniqueConstraint('email', name='users_email_key')
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
-    company_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    company_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid, nullable=True)
     email: Mapped[str] = mapped_column(Text, nullable=False)
     full_name: Mapped[str] = mapped_column(Text, nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     role: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
 
-    company: Mapped['GtfsAgencies'] = relationship('GtfsAgencies', back_populates='users')
+    company: Mapped[Optional['GtfsAgencies']] = relationship('GtfsAgencies', back_populates='users')
     buses_models: Mapped[list['BusesModels']] = relationship('BusesModels', back_populates='user')
     depots: Mapped[list['Depots']] = relationship('Depots', back_populates='user')
     buses: Mapped[list['Buses']] = relationship('Buses', back_populates='user')
@@ -499,6 +656,9 @@ class PredictionRuns(Base):
         ForeignKeyConstraint(['bus_model_id'], ['buses_models.id'], ondelete='RESTRICT', name='prediction_runs_bus_model_id_fkey'),
         ForeignKeyConstraint(['yearly_analysis_id'], ['yearly_analysis.id'], ondelete='SET NULL', name='prediction_runs_yearly_analysis_id_fkey'),
         PrimaryKeyConstraint('id', name='prediction_runs_pkey'),
+        CheckConstraint(WORK_CONTEXT_CHECK, name='prediction_runs_agency_context_check'),
+        Index('prediction_runs_agency_created_idx', 'agency_id_at_creation', text('created_at DESC'), text('id DESC')),
+        Index('prediction_runs_audit_operation_idx', 'audit_operation_id'),
         Index('prediction_runs_shift_id_idx', 'shift_id'),
         Index('prediction_runs_bus_model_id_idx', 'bus_model_id'),
         Index('prediction_runs_yearly_analysis_id_idx', 'yearly_analysis_id'),
@@ -522,6 +682,11 @@ class PredictionRuns(Base):
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'pending'"))
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
     completed_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+
+    agency_id_at_creation: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    agency_name_at_creation: Mapped[Optional[str]] = mapped_column(String(500))
+    started_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+    audit_operation_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
 
     user: Mapped['Users'] = relationship('Users', back_populates='prediction_runs')
     shift: Mapped['Shifts'] = relationship('Shifts', back_populates='prediction_runs')
@@ -561,6 +726,9 @@ class OptimizationRuns(Base):
         ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='SET NULL', name='optimization_runs_user_id_fkey'),
         ForeignKeyConstraint(['bus_model_id'], ['buses_models.id'], ondelete='RESTRICT', name='optimization_runs_bus_model_id_fkey'),
         PrimaryKeyConstraint('id', name='optimization_runs_pkey'),
+        CheckConstraint(WORK_CONTEXT_CHECK, name='optimization_runs_agency_context_check'),
+        Index('optimization_runs_agency_created_idx', 'agency_id_at_creation', text('created_at DESC'), text('id DESC')),
+        Index('optimization_runs_audit_operation_idx', 'audit_operation_id'),
         Index('optimization_runs_user_id_idx', 'user_id'),
         Index('optimization_runs_bus_model_id_idx', 'bus_model_id'),
     )
@@ -576,6 +744,11 @@ class OptimizationRuns(Base):
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
     completed_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
     name: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    agency_id_at_creation: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    agency_name_at_creation: Mapped[Optional[str]] = mapped_column(String(500))
+    started_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+    audit_operation_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
 
     user: Mapped['Users'] = relationship('Users')
     bus_model: Mapped['BusesModels'] = relationship('BusesModels')
@@ -630,6 +803,8 @@ class YearlyAnalysis(Base):
         ForeignKeyConstraint(['weather_temperature_series_id'], ['weather_temperature_series.id'], ondelete='SET NULL', name='yearly_analysis_weather_temperature_series_id_fkey'),
         CheckConstraint('weather_cluster_k IS NULL OR weather_cluster_k > 0', name='yearly_analysis_weather_cluster_k_check'),
         PrimaryKeyConstraint('id', name='yearly_analysis_pkey'),
+        CheckConstraint(WORK_CONTEXT_CHECK, name='yearly_analysis_agency_context_check'),
+        Index('yearly_analysis_agency_created_idx', 'agency_id_at_creation', text('created_at DESC'), text('id DESC')),
         Index('yearly_analysis_optimization_run_id_idx', 'optimization_run_id'),
         Index('yearly_analysis_weather_temperature_series_idx', 'weather_temperature_series_id'),
     )
@@ -643,6 +818,9 @@ class YearlyAnalysis(Base):
     name: Mapped[str] = mapped_column(Text, nullable=False)
     features: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('now()'))
+
+    agency_id_at_creation: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    agency_name_at_creation: Mapped[Optional[str]] = mapped_column(String(500))
 
     optimization_run: Mapped[Optional['OptimizationRuns']] = relationship('OptimizationRuns')
 

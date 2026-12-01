@@ -15,6 +15,8 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, field_va
 from enum import Enum
 from password_strength import PasswordPolicy
 
+from app.schemas.user_identity import UserIdentityRead
+
 
 class UserLogin(BaseModel):
     # Accept any string; invalid formats will be treated as auth failure (401)
@@ -209,14 +211,8 @@ class UserPasswordUpdate(BaseModel):
         return validate_password_strength(v)
 
 
-class UserProfileRead(BaseModel):
-    """Schema for reading user profile (without password hash)"""
-    id: UUID
-    company_id: UUID
-    email: str
-    full_name: str
-    role: str
-    created_at: datetime
+class UserProfileRead(UserIdentityRead):
+    """Self-profile response; only supervisors may have no current agency."""
 
 
 class PasswordBreachCheck(BaseModel):

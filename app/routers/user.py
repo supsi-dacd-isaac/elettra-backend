@@ -243,12 +243,8 @@ async def delete_bus_model(model_id: UUID, db: AsyncSession = Depends(get_async_
     # ruled out above, remove those contained rows in the same transaction so
     # a newly-created model can be deleted again.
     if buses:
-        await db.execute(
-            delete(Buses).where(
-                Buses.user_id == current_user.id,
-                Buses.bus_model_id == model_id,
-            )
-        )
+        for row in buses:
+            await db.delete(await db.get(Buses, row.id))
         await db.flush()
     await db.delete(db_bus_model)
     await db.commit()
@@ -824,6 +820,8 @@ async def update_shift(shift_id: UUID, payload: ShiftUpdateRequest, db: AsyncSes
         datasets = await datasets_for_trips(db, trip_ids, current_user.company_id)
         validate_shift_dataset(datasets, payload.gtfs_dataset, previous=previous)
 
+        from app.services.work_audit import record_work_change
+        await record_work_change(db, shift, {'structures'})
         await db.execute(delete(ShiftsStructures).where(ShiftsStructures.shift_id == shift.id))
 
         for idx, trip_id in enumerate(trip_ids, start=1):

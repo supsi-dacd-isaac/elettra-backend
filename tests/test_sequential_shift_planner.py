@@ -14,6 +14,7 @@ from app.models import (Buses, Depots, ElevationProfileJobs, GtfsAgencies, GtfsC
                         GtfsRoutes, GtfsStops, GtfsStopsTimes, GtfsTrips, ShiftsStructures, Users)
 from app.routers import gtfs, shift_planner, user
 from app.services.shift_planner import Movement, Programme, compile_programme
+from test_support.auth_lifecycle import bound_token
 
 
 def test_operating_arrival_platform_continuity_and_midnight():
@@ -189,7 +190,10 @@ async def test_atomic_save_retry_edit_and_duplicate(monkeypatch):
             async with session() as db:
                 owner, route_id, body = await seed_programme(db)
                 await db.commit()
-            headers = {"Authorization": "Bearer " + create_access_token({"sub": str(owner.id)})}
+            async with session() as db:
+                credential = await bound_token(db, owner)
+                await db.commit()
+            headers = {"Authorization": "Bearer " + credential}
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
                                          headers=headers) as client:
                 url = "/planner/programmes"

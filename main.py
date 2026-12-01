@@ -13,10 +13,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import uvicorn
 import textwrap
-from app.routers import shift_planner, agency, auth, economic, environmental, gtfs, simulation, user as user_router, yearly_analysis
+from app.routers import shift_planner, agency, auth, economic, environmental, gtfs, simulation, supervision, user as user_router, yearly_analysis
 from app.core.auth import require_admin
 from app.core.config import get_cached_settings, validate_runtime_secrets
 from app.core.auth_attempts import validate_auth_attempts_schema
+from app.core.supervision_schema import validate_supervision_schema
+from app.core.security_audit_config import validate_security_audit_configuration
+from app.services.security_audit import get_security_audit
+from app.core.session_validity import validate_session_auth_activation
 from app.core.request_limits import MaxRequestSizeMiddleware
 from app.schemas.health import HealthCheckResponse, ServiceStatus
 from app.database import AsyncSessionLocal, get_async_session
@@ -412,6 +416,7 @@ async def lifespan(app: FastAPI):
     """Application lifespan management"""
     # Startup
     validate_runtime_secrets(settings)
+    validate_security_audit_configuration(settings)
     logger.info(f"🚌 {settings.app_name} v{settings.app_version} starting...")
     logger.info(f"Debug mode: {settings.debug}")
     logger.info(f"Database URL: {settings.database_url.split('@')[1] if '@' in settings.database_url else 'localhost'}")
@@ -422,6 +427,8 @@ async def lifespan(app: FastAPI):
         await release_session.execute(text("SELECT 1"))
         await validate_elevation_jobs_schema(release_session)
         await validate_auth_attempts_schema(release_session)
+        await validate_supervision_schema(release_session)
+        await validate_session_auth_activation(release_session)
         if os.getenv("ELETTRA_TESTING") != "1":
             prediction_count, optimization_count = (
                 await reconcile_interrupted_simulation_jobs(release_session)
@@ -472,7 +479,7 @@ app = FastAPI(
         ### Authentication & User Management
         - JWT-based authentication system
         - User registration, login, and profile management
-        - Role-based access control (admin, analyst, user)
+        - Role-based access control (admin, analyst, viewer, read-only supervisor)
         - Agency-level user management
         
         ### GTFS Data Management
@@ -551,6 +558,16 @@ app.add_middleware(
 )
 
 # Include authentication and API routers
+@app.middleware('http')
+async def supervision_cache_control(request, call_next):
+    response = await call_next(request)
+    if request.url.path == '/api/v1/supervision' or request.url.path.startswith('/api/v1/supervision/'):
+        response.headers['Cache-Control'] = 'private, no-store'
+        response.headers.append('Vary', 'Authorization')
+    return response
+
+
+app.include_router(supervision.router, prefix='/api/v1/supervision', tags=['Supervision'])
 app.include_router(auth.router, prefix="/auth", tags=["Authentication"])
 app.include_router(agency.router, prefix="/api/v1/agency", tags=["Agency"])
 app.include_router(shift_planner.router, prefix="/api/v1/user/shift-planner", tags=["Shift planner"])
@@ -665,6 +682,19 @@ async def readiness_check(response: Response):
     
     services = {}
     overall_status = "healthy"
+    try:
+        validate_security_audit_configuration(settings)
+        audit = get_security_audit()
+        services['security_audit'] = ServiceStatus(
+            status='unhealthy' if audit.failed else 'healthy',
+            message='Security audit storage failure observed' if audit.failed else 'Security audit configuration is ready',
+            last_checked=timestamp,
+            metadata={'storage_failures': audit.failures, 'sampled_rejections': audit.sampled})
+        if audit.failed:
+            overall_status = 'unhealthy'
+    except RuntimeError:
+        services['security_audit'] = ServiceStatus(status='unhealthy', message='Configure dedicated security audit credentials.', last_checked=timestamp)
+        overall_status = 'unhealthy'
     
     # Check database connectivity
     try:
@@ -674,11 +704,13 @@ async def readiness_check(response: Response):
             result.fetchone()
             await validate_elevation_jobs_schema(session)
             await validate_auth_attempts_schema(session)
+            await validate_supervision_schema(session)
+            await validate_session_auth_activation(session)
             elevation_jobs = await elevation_job_health_metadata(session)
             response_time = (time.time() - start_time) * 1000
             services["database"] = ServiceStatus(
                 status="healthy",
-                message="Database connection and migrations 005/006/007/008/012 are ready",
+                message="Database connection and migrations 005/006/007/008/012/013 are ready",
                 response_time_ms=round(response_time, 2),
                 last_checked=timestamp,
                 metadata={"elevation_profile_jobs": elevation_jobs},

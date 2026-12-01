@@ -117,7 +117,7 @@ async def test_exact_verification_collects_all_chosen_masses_before_inference(mo
         prediction_run_ids=[str(row.id) for row in initial],
         input_params={'shift_ids':[str(row.shift_id) for row in initial], 'consumption_basis':'mean',
             'reference_prediction_run_ids':{str(row.shift_id):str(row.id) for row in initial}}, results=None)
-    db = NS(get=AsyncMock(side_effect=lambda entity, key: run if entity is OptimizationRuns else rows[key]),
+    db = NS(info={}, get=AsyncMock(side_effect=lambda entity, key: run if entity is OptimizationRuns else rows[key]),
             commit=AsyncMock(), rollback=AsyncMock())
     async def prepare(db, run, ids, **kwargs):
         return [NS(shift_id=str(rows[id].shift_id)) for id in ids], [], NS()

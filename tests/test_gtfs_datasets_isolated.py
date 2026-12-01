@@ -18,6 +18,7 @@ from app.database import get_async_session
 from app.models import GtfsAgencies, GtfsCalendar, GtfsRoutes, GtfsTrips, Users, Buses, Shifts, ShiftsStructures
 from app.routers import gtfs, user
 from app.services.gtfs_datasets import capture_provenance
+from test_support.auth_lifecycle import bound_token, install_auth_fakes
 
 
 class DatasetHttpTests(unittest.IsolatedAsyncioTestCase):
@@ -55,9 +56,14 @@ class DatasetHttpTests(unittest.IsolatedAsyncioTestCase):
                         db.add_all([ShiftsStructures(shift_id=legacy.id,trip_id=aux.id,sequence_number=1),ShiftsStructures(shift_id=mixed.id,trip_id=trips[0].id,sequence_number=1),ShiftsStructures(shift_id=mixed.id,trip_id=trips[1].id,sequence_number=2)])
                         await db.flush()
                         app=FastAPI();app.include_router(gtfs.router,prefix='/api/v1/gtfs');app.include_router(user.router,prefix='/api/v1/user')
-                        async def session():yield db
+                        async def session():
+                            async with AsyncSession(bind=connection, expire_on_commit=False, join_transaction_mode='create_savepoint') as request_db:
+                                yield request_db
                         app.dependency_overrides[get_async_session]=session
-                        def headers(who):return {'Authorization':'Bearer '+create_access_token({'sub':str(who.id)})}
+                        install_auth_fakes(app, issuer=False)
+                        tokens = {who.id: await bound_token(db, who) for who in (owner, foreign, viewer)}
+                        await db.commit()
+                        def headers(who):return {'Authorization':'Bearer '+tokens[who.id]}
                         async with AsyncClient(transport=ASGITransport(app=app),base_url='http://test',headers=headers(owner)) as client:
                             response=await client.get('/api/v1/gtfs/datasets');self.assertEqual(response.status_code,200,response.text)
                             catalog=response.json();self.assertEqual([(d['gtfs_year'],d['gtfs_file_date']) for d in catalog],list(reversed(dates[:4])))

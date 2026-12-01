@@ -133,6 +133,7 @@ def isolated_login_failures():
                 count=0, session=session,
                 record_failure=AsyncMock(return_value=1), clear=AsyncMock(),
             )
+            await session.commit()
 
     def protection(captcha=Depends(get_turnstile_verifier)):
         return LoginProtection(SimpleNamespace(login_failure_window=window), settings.auth_counters, captcha)
@@ -234,9 +235,11 @@ def client():
     original_profile_probe = main_module.probe_elevation_profiles_store
     original_schema_probe = main_module.validate_elevation_jobs_schema
     original_auth_schema_probe = main_module.validate_auth_attempts_schema
+    original_supervision_schema_probe = main_module.validate_supervision_schema
     main_module.probe_elevation_profiles_store = test_profile_store_ready
     main_module.validate_elevation_jobs_schema = test_queue_schema_ready
     main_module.validate_auth_attempts_schema = test_queue_schema_ready
+    main_module.validate_supervision_schema = test_queue_schema_ready
     try:
         with TestClient(app) as c:
             yield c
@@ -244,6 +247,7 @@ def client():
         main_module.probe_elevation_profiles_store = original_profile_probe
         main_module.validate_elevation_jobs_schema = original_schema_probe
         main_module.validate_auth_attempts_schema = original_auth_schema_probe
+        main_module.validate_supervision_schema = original_supervision_schema_probe
 
 ## Removed autouse temp-user provision to avoid overriding seeded users
 
