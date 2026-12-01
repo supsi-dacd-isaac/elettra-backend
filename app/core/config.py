@@ -16,6 +16,7 @@ from app.core.turnstile_config import TurnstileSettings
 from app.core.auth_counter_config import AuthCounterSettings
 from app.core.security_audit_config import SecurityAuditSettings
 from app.core.supervision_config import SupervisionSettings
+from app.core.public_agency_config import PublicAgencySettings
 from app.core.password_recovery_config import PasswordRecoverySettings, RECOVERY_ENV_PATHS, consume_recovery_environment
 
 import logging
@@ -66,6 +67,7 @@ class Settings(BaseSettings):
     auth_counters: AuthCounterSettings = Field(default_factory=AuthCounterSettings)
     security_audit: Optional[SecurityAuditSettings] = None
     supervision: SupervisionSettings = Field(default_factory=SupervisionSettings)
+    public_agencies: PublicAgencySettings = Field(default_factory=PublicAgencySettings)
     password_recovery: PasswordRecoverySettings = Field(default_factory=PasswordRecoverySettings)
 
     # ---- CORS ----

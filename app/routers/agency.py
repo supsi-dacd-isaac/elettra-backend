@@ -4,8 +4,8 @@ import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import func, select, or_
-from typing import List
+from sqlalchemy import func, select
+from typing import Annotated, List
 from uuid import UUID
 
 from app.database import get_async_session
@@ -18,6 +18,7 @@ from app.schemas.responses import (
     AgencyNetworkPreviewLine,
     AgencyNetworkPreviewPoint,
     AgencyNetworkPreviewRead,
+    PublicAgencyDirectory, PublicAgencyDirectoryQuery,
 )
 from app.models import (
     Users, GtfsAgencies, GtfsRoutes, GtfsTrips, GtfsStops, GtfsStopsTimes
@@ -27,6 +28,7 @@ from app.core.rate_limit import SlidingWindowRateLimiter
 from app.services.security_audit import get_security_audit
 from app.services.auth_sessions import revoke_sessions
 from app.routers.auth import commit_account
+from app.services.public_agencies import get_public_agency_reads
 
 router = APIRouter()
 
@@ -244,31 +246,39 @@ async def update_user(
     await db.refresh(db_user)
     return db_user
 
-# GTFS Agencies endpoints (authenticated users only)
+async def public_agency_reads():
+    # Create/reuse the process-local service on the request event loop.
+    return get_public_agency_reads()
+
+
+async def limit_public_agency_reads(request: Request, reads=Depends(public_agency_reads)):
+    reads.limiter.enforce(request)
+
+
+@router.get('/agency-options', response_model=PublicAgencyDirectory,
+            dependencies=[Depends(limit_public_agency_reads)])
+async def read_public_agency_options(filters: Annotated[PublicAgencyDirectoryQuery, Query()],
+                                    reads=Depends(public_agency_reads), db=Depends(get_async_session)):
+    body = await reads.directory(db)
+    return Response(content=body, media_type='application/json',
+                    headers={'Cache-Control': f'public, max-age={reads.policy.cache_seconds}'})
+
+
+# Public legacy list; authenticated agency details and writes remain below.
 @router.get("/agencies/", response_model=List[GtfsAgenciesRead])
 async def read_agencies(
-    skip: int = Query(0, ge=0),
+    skip: int = Query(0, ge=0, le=9223372036854775807),
     limit: int = Query(100, ge=1, le=100),
-    search: str = Query("", max_length=100),
+    search: str = Query("", max_length=100, pattern=r'^[^\x00]*$'),
+    protection=Depends(limit_public_agency_reads),
+    reads=Depends(public_agency_reads),
     db: AsyncSession = Depends(get_async_session),
 ):
     """List all agencies - public endpoint for registration"""
-    query = select(GtfsAgencies).order_by(GtfsAgencies.agency_name)
-    
-    # Add search filter if provided
-    if search:
-        search_term = f"%{search.lower()}%"
-        query = query.where(
-            or_(
-                GtfsAgencies.agency_name.ilike(search_term),
-                GtfsAgencies.gtfs_agency_id.ilike(search_term)
-            )
-        )
-    
-    query = query.order_by(GtfsAgencies.id.asc()).offset(skip).limit(limit)
-    result = await db.execute(query)
-    agencies = result.scalars().all()
-    return agencies
+    body = await reads.legacy(db, skip=skip, limit=limit, search=search)
+    # Do not let caches mix searches/pages. Shared caching is reserved for the
+    # canonical options resource; legacy rate/timeout limits also cover direct API calls.
+    return Response(content=body, media_type='application/json', headers={'Cache-Control': 'no-store'})
 
 
 @router.get(

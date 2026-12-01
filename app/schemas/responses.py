@@ -1,6 +1,6 @@
 # Custom response schemas with relationships and specialized data
 from __future__ import annotations
-from typing import Optional
+from typing import Literal, Optional
 from datetime import datetime
 from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
@@ -143,6 +143,21 @@ class GtfsRoutesReadWithVariant(BaseModel):
     variant_elevation_data_fields: list[str]
     variant_elevation_data: list[list]
     model_config = ConfigDict(from_attributes=True)
+
+
+class PublicAgencyOption(BaseModel):
+    id: UUID
+    agency_name: str
+    gtfs_agency_id: str
+
+
+class PublicAgencyDirectory(BaseModel):
+    schema_version: Literal[1] = 1
+    items: list[PublicAgencyOption]
+
+
+class PublicAgencyDirectoryQuery(BaseModel):
+    model_config = ConfigDict(extra='forbid')
 
 
 class AgencyNetworkPreviewPoint(BaseModel):
