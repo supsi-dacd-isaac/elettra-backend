@@ -17,6 +17,7 @@ sqlacodegen==3.1.1
 
 # Authentication and security
 PyJWT[crypto]==2.15.1
+cryptography==50.0.2
 passlib[bcrypt]==1.7.4
 bcrypt==4.0.0
 password-strength==0.0.3.post2

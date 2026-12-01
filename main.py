@@ -18,6 +18,7 @@ from app.core.auth import require_admin
 from app.core.config import get_cached_settings, validate_runtime_secrets
 from app.core.auth_attempts import validate_auth_attempts_schema
 from app.core.supervision_schema import validate_supervision_schema
+from app.core.password_recovery_config import validate_recovery_secrets
 from app.core.security_audit_config import validate_security_audit_configuration
 from app.services.security_audit import get_security_audit
 from app.core.session_validity import validate_session_auth_activation
@@ -417,6 +418,7 @@ async def lifespan(app: FastAPI):
     # Startup
     validate_runtime_secrets(settings)
     validate_security_audit_configuration(settings)
+    validate_recovery_secrets(settings)
     logger.info(f"🚌 {settings.app_name} v{settings.app_version} starting...")
     logger.info(f"Debug mode: {settings.debug}")
     logger.info(f"Database URL: {settings.database_url.split('@')[1] if '@' in settings.database_url else 'localhost'}")
@@ -427,7 +429,7 @@ async def lifespan(app: FastAPI):
         await release_session.execute(text("SELECT 1"))
         await validate_elevation_jobs_schema(release_session)
         await validate_auth_attempts_schema(release_session)
-        await validate_supervision_schema(release_session)
+        await validate_supervision_schema(release_session, **({'password_recovery_enabled':True} if settings.password_recovery.enabled else {}))
         await validate_session_auth_activation(release_session)
         if os.getenv("ELETTRA_TESTING") != "1":
             prediction_count, optimization_count = (
@@ -704,7 +706,7 @@ async def readiness_check(response: Response):
             result.fetchone()
             await validate_elevation_jobs_schema(session)
             await validate_auth_attempts_schema(session)
-            await validate_supervision_schema(session)
+            await validate_supervision_schema(session, **({'password_recovery_enabled':True} if settings.password_recovery.enabled else {}))
             await validate_session_auth_activation(session)
             elevation_jobs = await elevation_job_health_metadata(session)
             response_time = (time.time() - start_time) * 1000

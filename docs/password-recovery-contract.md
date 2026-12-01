@@ -3,7 +3,9 @@
 Status: contract defined on `codex/password-recovery`; the
 [step-2 storage foundations](password-recovery-storage.md) are now implemented
 as SQL/ORM artifacts, without applying them to the existing deployment.
-The endpoints, worker and UI described below remain future behavior. The frontend
+The [step-3 mail service](password-recovery-mail.md) now supplies configuration,
+encryption, templates and a persistent worker. The public endpoints and UI
+described below remain future behavior. The frontend
 has a branch with the same name. Both branches start from the local monitoring
 merges; push and release remain separate, later operations.
 
