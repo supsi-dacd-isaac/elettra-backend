@@ -10,7 +10,7 @@ from sqlalchemy.schema import CreateIndex
 
 from app.models import PasswordRecoveryJobs, PasswordResetTokens
 from app.core.password_recovery_definitions import (
-    GUARD_BODIES, RECOVERY_ROLES, RECOVERY_TABLE_NAMES, ROLE_PERMISSIONS,
+    GENERATION_GUARD_BODY, GUARD_BODIES, RECOVERY_ROLES, RECOVERY_TABLE_NAMES, ROLE_PERMISSIONS,
 )
 
 TABLES = (PasswordRecoveryJobs.__table__, PasswordResetTokens.__table__)
@@ -49,7 +49,7 @@ SELECT jsonb_build_object(
       'schema_create',has_schema_privilege(s.oid,'public','CREATE'),
       'replication_control',has_parameter_privilege(s.oid,'session_replication_role','SET'),
       'guard_owner',EXISTS(SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-        WHERE n.nspname='public' AND p.proname IN ('guard_password_reset_token','guard_password_recovery_job')
+        WHERE n.nspname='public' AND p.proname IN ('guard_password_reset_token','guard_password_recovery_job','guard_password_recovery_generation')
           AND pg_has_role(s.oid,p.proowner,'MEMBER')),
       'schema_usage',has_schema_privilege(s.oid,'public','USAGE'))) FROM subjects s),
   'grants', (SELECT jsonb_agg(jsonb_build_object('scope',s.scope,'table',c.relname,
@@ -92,6 +92,18 @@ def recovery_schema_problems(catalog, *, enabled=False, principal=None):
     constraints = {(r['table'], r['name']): r for r in catalog.get('constraints') or []}
     indexes = {(r['table'], r['name']): r for r in catalog.get('indexes') or []}
     triggers = {(r['table'], r['name']): r for r in catalog.get('triggers') or []}
+    generation=columns.get(('users','password_recovery_generation'))
+    guard=triggers.get(('users','users_password_recovery_generation_guard'))
+    if (not generation or generation['type']!='bigint' or generation['nullable']
+            or _format(generation['default'])!='0'):
+        problems.append('recovery credential generation column')
+    if (not guard or guard['enabled']!='O' or guard['type']!=19
+            or guard['function']!='guard_password_recovery_generation' or guard['schema']!='public'
+            or guard['definer'] or guard['arguments'] or guard['when'] or guard['columns']
+            or guard['config']!=['search_path=pg_catalog']
+            or _format(guard['body'])!=_format(GENERATION_GUARD_BODY)
+            or (principal and guard['owner_reachable'])):
+        problems.append('recovery credential generation trigger')
     for table in TABLES:
         relation = relations.get(table.name)
         if (not relation or relation['kind'] != 'r' or relation['persistence'] != 'p'

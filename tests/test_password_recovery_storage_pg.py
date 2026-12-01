@@ -104,7 +104,7 @@ async def test_017_preserves_every_existing_typed_value_and_reapplies_without_ch
     before = await database_snapshot(c)
     await migrate(c)
     after = await database_snapshot(c)
-    comparison = deepcopy(after)
+    comparison = await database_snapshot(c, projection=before)
     added = [key for key in comparison['foreign_keys'] if key['name'] in TABLES and key['schema'] == 'public']
     assert {key['conname'] for key in added} == {'password_recovery_jobs_user_fkey', 'password_reset_tokens_user_fkey', 'password_reset_tokens_job_context_fkey'}
     comparison['foreign_keys'] = [key for key in comparison['foreign_keys'] if key not in added]

@@ -4,11 +4,11 @@ from datetime import timedelta
 from uuid import UUID,uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import func,insert,select
-from sqlalchemy.exc import SQLAlchemyError
-from app.models import PasswordRecoveryJobs as Jobs, Users
+from sqlalchemy import func,insert,select,update,text
+from sqlalchemy.exc import SQLAlchemyError,NoResultFound
+from app.models import PasswordRecoveryJobs as Jobs, PasswordResetTokens as Tokens, Users
 from app.core.auth_attempts import AttemptLimit
-from app.services.recovery_crypto import RecoveryError,binding,seal
+from app.services.recovery_crypto import RecoveryError,binding,seal,token_digest
 from app.services.recovery_worker import USER_COLUMNS
 
 
@@ -50,6 +50,72 @@ async def enqueue_request(db,email,language,settings):
         await db.execute(insert(Jobs).values(id=id,user_id=user['id'] if user else None,purpose='reset_link',
             created_at=now,expires_at=now+timedelta(minutes=15),**seal(payload,id,'reset_link',settings)))
         await db.commit()
+    except (SQLAlchemyError,RecoveryError):
+        await db.rollback()
+        raise unavailable() from None
+
+
+def invalid_link():
+    return HTTPException(400,detail={'code':'password_reset_invalid','message':'This recovery link is invalid or has expired. Request a new link.'})
+
+
+def validation_error(reason):
+    return HTTPException(422,detail={'code':'password_reset_validation','reason':reason,'message':'Check the new password and confirmation.'})
+
+
+async def confirm_reset(db,token,password,confirmation,language,settings,request,audit):
+    import re,hmac
+    from app.core.auth import get_password_hash
+    from app.schemas.auth import validate_password_strength,validate_password_breach
+    from app.services.auth_sessions import lock_user,revoke_sessions
+    from app.services.recovery_worker import user_snapshot
+    try:
+        if not re.fullmatch(r'[A-Za-z0-9_-]{43}',token):raise invalid_link()
+        await db.execute(text("SET LOCAL lock_timeout='5s'"))
+        await db.execute(text("SET LOCAL statement_timeout='5s'"))
+        digest=token_digest(token)
+        candidate=(await db.execute(select(Tokens.user_id).where(Tokens.token_hash==digest))).scalar_one_or_none()
+        if candidate is None:raise invalid_link()
+        # All account operations take this lock first. Re-read the proof under it.
+        try:user=await lock_user(db,candidate)
+        except NoResultFound:raise invalid_link() from None
+        proof=(await db.execute(select(Tokens).where(Tokens.token_hash==digest).with_for_update())).scalar_one_or_none()
+        now=await db.scalar(select(func.clock_timestamp()))
+        snap=await user_snapshot(db,user.id)
+        if (proof is None or proof.consumed_at or proof.invalidated_at or proof.expires_at<=now
+                or proof.binding_key_version not in settings.binding_keys
+                or not hmac.compare_digest(bytes(proof.credential_binding).hex(),binding(snap,settings,proof.binding_key_version))):
+            raise invalid_link()
+        if password!=confirmation:raise validation_error('password_mismatch')
+        if len(password.encode('utf-8'))>72:raise validation_error('password_too_long')
+        try:
+            validate_password_strength(password)
+            await asyncio.wait_for(validate_password_breach(password),5)
+        except ValueError:raise validation_error('password_policy') from None
+        except asyncio.TimeoutError:raise unavailable() from None
+        hashed=await asyncio.to_thread(get_password_hash,password)
+        # Check expiry again after policy/hash work; a stale proof cannot commit.
+        now=await db.scalar(select(func.clock_timestamp()))
+        if now>=proof.expires_at:raise invalid_link()
+        proof.consumed_at=now
+        await db.flush()
+        await db.execute(update(Tokens).where(Tokens.user_id==user.id,Tokens.id!=proof.id,
+            Tokens.consumed_at.is_(None),Tokens.invalidated_at.is_(None)).values(invalidated_at=now))
+        await db.execute(update(Jobs).where(Jobs.user_id==user.id,Jobs.purpose=='reset_link',Jobs.completed_at.is_(None)).values(
+            state='discarded',completed_at=now,payload_ciphertext=None,payload_nonce=None,encryption_key_version=None,
+            lease_id=None,lease_started_at=None,lease_expires_at=None))
+        user.password_hash=hashed
+        await db.flush()
+        await revoke_sessions(db,user,request,audit,'password_changed',anonymous=True)
+        await audit.activity(db,request,user,'account.password_changed',anonymous=True,metadata={'method':'password_recovery'})
+        id=uuid4();created=await db.scalar(select(func.clock_timestamp()))
+        payload={'user_id':str(user.id),'email':user.email,'language':language}
+        await db.execute(insert(Jobs).values(id=id,user_id=user.id,purpose='password_changed_notice',created_at=created,
+            expires_at=created+timedelta(minutes=15),**seal(payload,id,'password_changed_notice',settings)))
+        await db.commit()
+    except HTTPException:
+        await db.rollback()
+        raise
     except (SQLAlchemyError,RecoveryError):
         await db.rollback()
         raise unavailable() from None

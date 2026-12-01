@@ -35,6 +35,26 @@ END;
 $roles$;
 
 
+-- Additive, metadata-default column: existing application projections/INSERTs stay valid.
+-- SECURITY INVOKER changes NEW only; no caller receives recovery-table rights.
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS password_recovery_generation BIGINT NOT NULL DEFAULT 0;
+CREATE OR REPLACE FUNCTION public.guard_password_recovery_generation()
+RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $generation$
+BEGIN
+    IF ROW(NEW.email,NEW.password_hash,NEW.role,NEW.company_id)
+       IS DISTINCT FROM ROW(OLD.email,OLD.password_hash,OLD.role,OLD.company_id) THEN
+        NEW.password_recovery_generation := OLD.password_recovery_generation + 1;
+    ELSE
+        NEW.password_recovery_generation := OLD.password_recovery_generation;
+    END IF;
+    RETURN NEW;
+END;
+$generation$;
+REVOKE ALL ON FUNCTION public.guard_password_recovery_generation() FROM PUBLIC;
+DROP TRIGGER IF EXISTS users_password_recovery_generation_guard ON public.users;
+CREATE TRIGGER users_password_recovery_generation_guard BEFORE UPDATE ON public.users
+    FOR EACH ROW EXECUTE FUNCTION public.guard_password_recovery_generation();
+
 CREATE TABLE IF NOT EXISTS public.password_recovery_jobs (
     id UUID DEFAULT gen_random_uuid() NOT NULL,
     user_id UUID,
@@ -200,7 +220,7 @@ ALTER TABLE public.audit_events ADD CONSTRAINT audit_events_action_category_chec
 REVOKE ALL ON public.password_recovery_jobs, public.password_reset_tokens FROM PUBLIC, elettra_audit_writer, elettra_audit_maintainer, elettra_recovery_api, elettra_recovery_worker, elettra_recovery_maintainer;
 GRANT USAGE ON SCHEMA public TO elettra_recovery_api, elettra_recovery_worker, elettra_recovery_maintainer;
 
-GRANT SELECT (id, email, password_hash, role, company_id) ON public.users TO elettra_recovery_api;
+GRANT SELECT (id, email, password_hash, role, company_id, password_recovery_generation) ON public.users TO elettra_recovery_api;
 
 GRANT UPDATE (password_hash) ON public.users TO elettra_recovery_api;
 
@@ -214,7 +234,7 @@ GRANT INSERT (id, user_id, purpose, payload_ciphertext, payload_nonce, encryptio
 
 GRANT UPDATE (state, payload_ciphertext, payload_nonce, encryption_key_version, completed_at, lease_id, lease_started_at, lease_expires_at) ON public.password_recovery_jobs TO elettra_recovery_api;
 
-GRANT SELECT (id, email, password_hash, role, company_id) ON public.users TO elettra_recovery_worker;
+GRANT SELECT (id, email, password_hash, role, company_id, password_recovery_generation) ON public.users TO elettra_recovery_worker;
 
 GRANT SELECT ON public.password_reset_tokens TO elettra_recovery_worker;
 

@@ -102,9 +102,13 @@ There is no account-existence probe or delivery-status endpoint.
 {
   "token": "<single-use reset token>",
   "new_password": "<new password>",
-  "confirm_password": "<same new password>"
+  "confirm_password": "<same new password>",
+  "language": "it"
 }
 ```
+
+The optional bounded language (en/it/fr/de, default en) selects only the
+completion-notification language, never the account.
 
 The token alone selects the account; do not accept an email or user ID here.
 Require matching passwords, reuse the existing strength validation, bounded
@@ -433,3 +437,21 @@ are not reseeded, reset or recomputed for these tests.
 - [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html),
   consulted 2026-12-01 for the general recovery security boundary. ELETTRA API
   names, quotas, storage/worker design and rollout sequence are project choices.
+
+### Credential changes and reversions
+
+Unreleased migration 017 also adds `users.password_recovery_generation`, a
+non-null bigint with a metadata default of zero. A SECURITY INVOKER BEFORE UPDATE
+trigger increments NEW only when email, password hash, role or agency changes,
+and prevents direct counter rewrites. HMAC bindings include that generation.
+Thus changing A to B and back to A cannot revive an old link or queued payload,
+even through an older compatible binary, operator SQL, or while recovery is
+disabled. This requires no additional rights for existing account mutations.
+The application User ORM keeps its existing projection, so disabled binaries
+continue accepting the exact pre-017 schema. No existing value is rewritten.
+
+Successful recovery additionally marks sibling proofs invalid and discards
+pending reset-link jobs in the account transaction. Other credential changes
+make their proofs and payloads immediately unusable through the generation;
+workers discard them on inspection and expiry cleanup erases retained payloads.
+Profile-name changes leave the generation unchanged.

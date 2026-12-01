@@ -21,7 +21,7 @@ case "${1:-}" in
   --global) task_tests+=(tests/test_global_supervisor_schema_pg.py tests/test_global_supervisor_copy.py tests/test_docker_context.py) ;;
   --password-recovery) task_tests+=(tests/test_password_recovery_storage_pg.py tests/test_password_recovery_storage_runtime.py tests/test_global_supervisor_schema_pg.py) ;;
   --password-recovery-mail) task_tests+=(tests/test_password_recovery_mail.py tests/test_password_recovery_mail_pg.py) ;;
-  --password-recovery-api) task_tests+=(tests/test_password_recovery_api_pg.py) ;;
+  --password-recovery-api) task_tests+=(tests/test_password_recovery_api_pg.py tests/test_password_recovery_confirm_pg.py) ;;
   --cleanup) task_tests+=(tests/test_supervision_cleanup_pg.py tests/test_supervision_cleanup_cli.py tests/test_supervision_history_coverage.py) ;;
   *) echo 'Usage: test_supervision_schema.sh [--authorization|--sessions|--work|--api|--cleanup|--global|--global-auth|--global-provisioning|--global-api|--password-recovery|--password-recovery-mail]' >&2; exit 1 ;;
 esac

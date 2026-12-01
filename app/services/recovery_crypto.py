@@ -19,7 +19,7 @@ def binding(user, settings, version):
     if version not in settings.binding_keys:
         raise RecoveryError()
     values = ['elettra-password-recovery-binding-v1', str(user['id']), user['email'].strip().casefold(),
-              user['password_hash'], user['role'], str(user['company_id']) if user['company_id'] else None]
+              user['password_hash'], user['role'], str(user['company_id']) if user['company_id'] else None, user.get('recovery_generation', 0)]
     return hmac.new(key_bytes(settings.binding_keys[version]), json.dumps(values, separators=(',', ':')).encode(), hashlib.sha256).hexdigest()
 
 

@@ -195,3 +195,9 @@ additional reapplication check. The dedicated mode now collects all 140 cases.
 The SQL suites report only the existing passlib `crypt` deprecation warning.
 No migration or service-role assignment was applied to the existing local
 deployment; no actual email, application rollout, push, tag or release occurred.
+
+The unreleased migration 017 includes the credential-generation column and
+invoker trigger described in the contract. It uses a constant default, preserves
+every original users column/value, and grants only generation SELECT to recovery
+API/worker groups. Existing User ORM projections remain unchanged, retaining
+pre-017 disabled-mode compatibility. Incremental/full/init SQL stay identical.

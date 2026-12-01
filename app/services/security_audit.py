@@ -21,7 +21,7 @@ ACTIVITY_FIELDS = {
     'auth.login_succeeded': {'expires_at', 'captcha_verified'}, 'auth.logout': set(),
     'auth.session_revoked': {'reason'}, 'account.created': {'captcha_verified'},
     'account.updated': {'changed_fields'}, 'account.deleted': set(),
-    'account.password_changed': set(), 'account.role_changed': {'previous_role', 'role'},
+    'account.password_changed': {'method'}, 'account.role_changed': {'previous_role', 'role'},
 }
 
 

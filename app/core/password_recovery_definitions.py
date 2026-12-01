@@ -56,7 +56,7 @@ TOKEN_INSERTS = ('id', 'user_id', 'job_id', 'purpose', 'token_hash', 'credential
 JOB_INSERTS = ('id', 'user_id', 'purpose', 'payload_ciphertext', 'payload_nonce', 'encryption_key_version', 'created_at', 'expires_at')
 JOB_CANCEL_UPDATES = ('state', 'payload_ciphertext', 'payload_nonce', 'encryption_key_version', 'completed_at', 'lease_id', 'lease_started_at', 'lease_expires_at')
 JOB_WORKER_UPDATES = (*JOB_CANCEL_UPDATES, 'attempt_count', 'next_attempt_at', 'prepared_at')
-USER_READS = ('id', 'email', 'password_hash', 'role', 'company_id')
+USER_READS = ('id', 'email', 'password_hash', 'role', 'company_id', 'password_recovery_generation')
 MAINTAINER_READS = {
     'password_reset_tokens': ('id', 'user_id', 'job_id', 'created_at', 'expires_at', 'consumed_at', 'invalidated_at'),
     'password_recovery_jobs': ('id', 'user_id', 'purpose', 'state', 'created_at', 'expires_at', 'completed_at'),
@@ -151,3 +151,5 @@ BEGIN
 END;
 """,
 }
+
+GENERATION_GUARD_BODY = 'BEGIN\n    IF ROW(NEW.email,NEW.password_hash,NEW.role,NEW.company_id)\n       IS DISTINCT FROM ROW(OLD.email,OLD.password_hash,OLD.role,OLD.company_id) THEN\n        NEW.password_recovery_generation := OLD.password_recovery_generation + 1;\n    ELSE\n        NEW.password_recovery_generation := OLD.password_recovery_generation;\n    END IF;\n    RETURN NEW;\nEND;\n'

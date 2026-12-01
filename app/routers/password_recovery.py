@@ -11,7 +11,7 @@ from app.core.auth_attempts import PostgresAuthAttemptStore
 from app.core.turnstile import TurnstileVerifier,TurnstileVerificationError
 from app.database import AsyncSessionLocal,get_async_session
 from app.services.security_audit import get_security_audit
-from app.services.password_recovery import RecoveryLimiter,enqueue_request,unavailable
+from app.services.password_recovery import RecoveryLimiter,enqueue_request,confirm_reset,unavailable
 
 
 class RecoveryRoute(APIRoute):
@@ -44,6 +44,14 @@ class RecoveryRequest(BaseModel):
     model_config=ConfigDict(extra='forbid',hide_input_in_errors=True)
     email: EmailStr=Field(max_length=254)
     captcha_token: SecretStr=Field(min_length=1,max_length=2048,exclude=True,repr=False)
+    language: Literal['en','it','fr','de']='en'
+
+
+class RecoveryConfirm(BaseModel):
+    model_config=ConfigDict(extra='forbid',hide_input_in_errors=True)
+    token: SecretStr=Field(max_length=2048,exclude=True,repr=False)
+    new_password: SecretStr=Field(min_length=1,max_length=1024,exclude=True,repr=False)
+    confirm_password: SecretStr=Field(min_length=1,max_length=1024,exclude=True,repr=False)
     language: Literal['en','it','fr','de']='en'
 
 
@@ -81,3 +89,16 @@ async def request_recovery(data: RecoveryRequest,request:Request,settings=Depend
         raise
     await enqueue_request(db,email,data.language,settings)
     return {'status':'accepted','message':'If the address is registered, you will receive an email with instructions.'}
+
+
+@router.post('/confirm')
+async def confirm_recovery(data:RecoveryConfirm,request:Request,settings=Depends(get_recovery_settings),
+    limits=Depends(get_recovery_limiter),db=Depends(get_async_session),audit=Depends(get_security_audit)):
+    from app.services.recovery_crypto import token_digest
+    token=data.token.get_secret_value()
+    # No raw token becomes a counter identity, exception, audit subject or URL.
+    subject=token_digest(token).hex() if token.isascii() else 'malformed'
+    await limits.enforce('confirm',request,subject=subject)
+    await confirm_reset(db,token,data.new_password.get_secret_value(),data.confirm_password.get_secret_value(),
+                        data.language,settings,request,audit)
+    return {'status':'completed','message':'Password reset completed. Sign in with your new password.'}

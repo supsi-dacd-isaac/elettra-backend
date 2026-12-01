@@ -5,14 +5,15 @@ import secrets
 from datetime import timedelta
 from uuid import UUID
 
-from sqlalchemy import func, insert, select, text, update
+from sqlalchemy import func, insert, select, text, update, literal_column
 from sqlalchemy.exc import SQLAlchemyError
 from app.models import PasswordRecoveryJobs as Jobs, PasswordResetTokens as Tokens, Users
 from app.services.recovery_crypto import RecoveryError, binding, matches, seal, unseal, token_digest
 from app.services.recovery_mail import send_mail
 
 logger = logging.getLogger(__name__)
-USER_COLUMNS = (Users.id, Users.email, Users.password_hash, Users.role, Users.company_id)
+USER_COLUMNS = (Users.id, Users.email, Users.password_hash, Users.role, Users.company_id,
+                literal_column("users.password_recovery_generation").label("recovery_generation"))
 
 
 class LeaseLost(Exception):
