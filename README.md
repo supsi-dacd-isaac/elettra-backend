@@ -156,6 +156,11 @@ Compose overlay, repeatable live local check, and later deployment sequence.
 The [final local validation record](docs/turnstile-validation.md) records the
 reviewed revisions, complete frontend checks, backend scope, and runtime status.
 
+The [password recovery contract](docs/password-recovery-contract.md) defines the
+next self-service email recovery feature, including local Mailpit delivery and
+the planned `elettra@supsi.ch` sender. It is a design contract only; the recovery
+APIs, storage and UI are not yet implemented.
+
 The [supervision and activity audit contract](docs/supervision-contract.md)
 defines the planned global read-only supervisor, session lifecycle, event
 register, retention and API boundaries for the combined CAPTCHA/supervision
