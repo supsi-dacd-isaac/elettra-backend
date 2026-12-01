@@ -2,10 +2,10 @@
 
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import false, select
 
 from app.models import (
-    Buses, BusesModels, Depots, GtfsRoutes, GtfsStops, GtfsStopsTimes, GtfsTrips,
+    AuditEvents, Buses, BusesModels, Depots, GtfsRoutes, GtfsStops, GtfsStopsTimes, GtfsTrips,
     OptimizationRuns, PredictionRuns, Shifts, ShiftsStructures, TripPredictions,
     Users, WeatherTemperatureSeries, YearlyAnalysis,
 )
@@ -13,6 +13,7 @@ from app.schemas.supervision import EventDetail, RelatedReference, UserDetail, W
 from app.services.supervision import not_found
 from app.services.supervision_context import WORK_MODELS, work_context
 from app.services.supervision_privacy import saved_json
+from app.services.supervision_labels import enrich_labels
 
 
 PREFIX = '/api/v1/supervision'
@@ -42,12 +43,26 @@ async def user_detail(reader, user_id):
 
 
 async def event_detail(reader, event_id):
-    from app.models import AuditEvents
     row = (await reader.db.execute(reader.events_query().where(AuditEvents.id == event_id))).mappings().first()
     if row is None:
         raise not_found()
     event = reader.event_dto(row)
-    data = EventDetail(**event.model_dump(), meta=reader.meta(['security_rejections'] if event.category == 'security' else ['logins', 'submissions']))
+    await enrich_labels(reader.db, [event])
+    # Availability is checked in the same read-only snapshot as the event.
+    # Retaining a deletion event does not imply retaining its deleted payload.
+    kinds = {'user': 'users', 'audit_event': 'events', 'prediction_run': 'prediction', 'optimization_run': 'optimization',
+             'yearly_analysis': 'analysis', 'bus_model': 'bus-models', 'bus': 'buses', 'depot': 'depots',
+             'shift': 'shifts', 'auxiliary_trip': 'auxiliary-trips', 'gtfs_route': 'gtfs-routes'}
+    candidates = [('users', event.actor_user_id), ('users', event.owner_user_id)]
+    if event.resource_type in kinds:
+        candidates.append((kinds[event.resource_type], event.resource_id))
+    runs = event.metadata.get('runs')
+    for run in runs if isinstance(runs, list) else []:
+        if isinstance(run, dict) and run.get('type') in kinds:
+            candidates += [(kinds[run['type']], rid) for rid in _ids([run.get('id')])]
+    refs = await references(reader.db, candidates, event_condition=reader.retained_events())
+    data = EventDetail(**event.model_dump(), references=refs,
+                       meta=reader.meta(['security_rejections'] if event.category == 'security' else ['logins', 'submissions']))
     await reader.detail_audit('event', 'audit_event', event_id, owner=event.owner_user_id,
                               agency=event.resource_agency_id, agency_name=event.resource_agency_name)
     return data
@@ -65,16 +80,18 @@ def _ids(values):
     return result
 
 
-async def references(db, candidates):
+async def references(db, candidates, *, event_condition=None):
     grouped = {}
     for kind, value in candidates:
         if value is not None:
             grouped.setdefault(kind, set()).add(value)
     result = []
-    models = {**WORK_MODELS, 'users': Users, 'gtfs-stops': GtfsStops, 'gtfs-trips': GtfsTrips, 'weather-series': WeatherTemperatureSeries}
+    models = {**WORK_MODELS, 'users': Users, 'events': AuditEvents, 'gtfs-stops': GtfsStops, 'gtfs-trips': GtfsTrips, 'weather-series': WeatherTemperatureSeries}
     for kind, ids in sorted(grouped.items()):
         model = models[kind]
         query = select(model.id).where(model.id.in_(ids))
+        if kind == 'events':
+            query = query.where(event_condition if event_condition is not None else false())
         trip_statuses = {}
         if kind == 'auxiliary-trips':
             query = query.where(GtfsTrips.status != 'gtfs')
@@ -85,7 +102,7 @@ async def references(db, candidates):
             existing = set(await db.scalars(query))
         for rid in sorted(ids, key=str):
             url = f'{PREFIX}/runs/{kind}/{rid}' if kind in {'prediction', 'optimization'} else f'{PREFIX}/analyses/{rid}' if kind == 'analysis' else (
-                f'{PREFIX}/users/{rid}' if kind == 'users' else f'{PREFIX}/resources/{kind}/{rid}' if kind in WORK_MODELS else None)
+                f'{PREFIX}/{kind}/{rid}' if kind in {'users', 'events'} else f'{PREFIX}/resources/{kind}/{rid}' if kind in WORK_MODELS else None)
             if kind == 'gtfs-trips' and rid in trip_statuses and trip_statuses[rid] != 'gtfs':
                 url = f'{PREFIX}/resources/auxiliary-trips/{rid}'
             result.append(RelatedReference(kind=kind, id=rid, available=rid in existing, detail_url=url if rid in existing else None))
@@ -112,6 +129,7 @@ async def work_detail(reader, kind, resource_id):
     model = WORK_MODELS[kind]
     obj = await reader.db.get(model, resource_id)
     summary = reader.work_dto(row)
+    await enrich_labels(reader.db, [summary])
     inputs = {key: getattr(obj, key) for key in INPUT_FIELDS[kind]}
     results, related = None, {}
     candidates = [('users', summary.owner_user_id)]

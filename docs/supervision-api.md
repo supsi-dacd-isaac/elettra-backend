@@ -126,3 +126,26 @@ The complete backend suite passed on isolated PostgreSQL 16 with 1865 passed,
 79 skipped and five warnings. Skips require datasets/configuration absent from
 the isolated environment. No deployment database or external provider was used;
 no release, push, migration or deployment was performed.
+
+## Current display labels
+
+Responses add optional, nullable labels without a migration or schema-version
+change: sessions include `user_full_name`/`user_email`; events include
+`actor_full_name`/`actor_email`, `owner_full_name`/`owner_email` and `resource_name`;
+saved-work summaries/details include `owner_full_name`/`owner_email`.
+
+These labels are current directory/resource values, fetched in bounded batches
+**after pagination**, inside the same read-only repeatable-read transaction.
+They do not change counts/order/filters or immutable event/session snapshots.
+Only explicit public name/email columns are selected; passwords and private
+metadata are never used. The identifiers remain authoritative. Deleted targets
+produce null labels and remain consultable by their retained identifiers; system
+and anonymous events retain their real actor kind. A prediction event uses its
+saved vehicle block's current name when available; unnamed resources remain null.
+No business handler, external provider or recalculation is invoked.
+
+Event detail responses also include `references` with current `available` and
+`detail_url` values, resolved in the same read-only snapshot. Deleted targets
+remain in event history with their original identifiers, but have no detail URL.
+Referenced audit events must still be inside the retained history. Repeated run
+references are deduplicated; no saved payload or historical event is recreated.

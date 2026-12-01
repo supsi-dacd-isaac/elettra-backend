@@ -15,6 +15,7 @@ from app.schemas.supervision import (
 )
 from app.services.supervision_context import WORK_MODELS, work_context
 from app.services.supervision_privacy import event_metadata
+from app.services.supervision_labels import enrich_labels
 
 
 def unavailable():
@@ -97,6 +98,8 @@ class SupervisionReader:
         total = await self.db.scalar(select(func.count()).select_from(query.subquery()))
         rows = (await self.db.execute(query.order_by(*order).offset(filters.skip).limit(filters.limit))).mappings().all()
         items = [mapper(row) for row in rows]
+        if items and isinstance(items[0], (SessionSummary, EventSummary, WorkSummary)):
+            await enrich_labels(self.db, items)
         return SupervisionPage(items=items, total=total, skip=filters.skip, limit=filters.limit, count=len(items),
                                has_previous=filters.skip > 0, has_next=filters.skip + len(items) < total,
                                meta=self.meta(sources, window))
@@ -130,7 +133,7 @@ class SupervisionReader:
     async def sessions_list(self, filters):
         window = self.window(filters)
         status = case((AuthSessions.ended_at.is_not(None), 'revoked'), (AuthSessions.expires_at <= self.now, 'expired'), else_='valid')
-        columns = [getattr(AuthSessions, name) for name in SessionSummary.model_fields if name != 'status']
+        columns = [getattr(AuthSessions, name) for name in SessionSummary.model_fields if hasattr(AuthSessions, name)]
         query = self.dates(select(*columns, status.label('status')).where(self.retained_sessions()), AuthSessions.created_at, window)
         for name, column in [('user_id', AuthSessions.user_id), ('agency_id', AuthSessions.agency_id_at_login), ('status', status)]:
             if getattr(filters, name) is not None:
@@ -148,7 +151,7 @@ class SupervisionReader:
         return EventSummary(**data)
 
     def events_query(self):
-        return select(*(getattr(AuditEvents, name) for name in EventSummary.model_fields if name != 'metadata'),
+        return select(*(getattr(AuditEvents, name) for name in EventSummary.model_fields if name != 'metadata' and hasattr(AuditEvents, name)),
                       AuditEvents.event_metadata.label('metadata')).where(self.retained_events())
 
     async def events(self, filters):

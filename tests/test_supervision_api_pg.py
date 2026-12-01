@@ -435,3 +435,124 @@ async def test_restored_history_floor_is_reported_without_hiding_surviving_saved
     work = (await get(x, '/runs')).json()
     assert work['meta']['coverage']['saved_work']['current_records_only']
     assert work['meta']['coverage_complete_for_requested_window']
+
+
+@pytest.mark.asyncio
+async def test_current_display_labels_leave_login_and_event_snapshots_unchanged(supervision):
+    x, d = supervision, supervision.data
+    event = await x.c.fetchval("INSERT INTO public.audit_events(category,action,outcome,actor_kind,actor_user_id,actor_role,actor_agency_id,actor_agency_name,"
+        "owner_user_id,resource_type,resource_id,resource_agency_id,resource_agency_name,deduplication_key) "
+        "VALUES('activity','work.updated','succeeded','user',$1,'analyst',$2,'Historical actor agency',$3,'bus_model',$4,$2,'Historical work agency','labels-current') RETURNING id",
+        d.owner, d.agency, d.other, d.model)
+    session = await x.c.fetchval("INSERT INTO public.auth_sessions(user_id,agency_id_at_login,agency_name_at_login,role_at_login,expires_at) "
+        "VALUES($1,$2,'Historical login agency','analyst',clock_timestamp()+interval '1 day') RETURNING id", d.owner, d.agency)
+    before_event = await x.c.fetchrow('SELECT * FROM public.audit_events WHERE id=$1', event)
+    before_session = await x.c.fetchrow('SELECT * FROM public.auth_sessions WHERE id=$1', session)
+    listing = (await get(x, '/events', resource_id=d.model, action='work.updated')).json()
+    assert listing['total'] == 1 and listing['count'] == 1
+    row = listing['items'][0]
+    assert row['actor_full_name'] == 'Name_100%'
+    assert row['owner_user_id'] == str(d.other) and row['owner_full_name']
+    assert row['resource_name'] == 'Saved model'
+    assert row['actor_agency_name'] == 'Historical actor agency'
+    assert row['resource_agency_name'] == 'Historical work agency'
+    detail = (await get(x, f'/events/{event}')).json()
+    assert all(detail[key] == row[key] for key in ('actor_full_name', 'actor_email', 'owner_full_name', 'owner_email', 'resource_name'))
+    work = (await get(x, f'/resources/bus-models/{d.model}')).json()
+    assert work['owner_full_name'] == 'Name_100%' and work['owner_email'] == row['actor_email']
+    listed_work = (await get(x, '/resources/bus-models', user_id=d.owner)).json()['items'][0]
+    assert listed_work['owner_full_name'] == work['owner_full_name']
+    await x.c.execute("UPDATE public.users SET full_name='Renamed current user',email='renamed@example.invalid' WHERE id=$1", d.owner)
+    await x.c.execute("UPDATE public.buses_models SET name='Renamed model' WHERE id=$1", d.model)
+    renamed = (await get(x, '/events', resource_id=d.model, action='work.updated')).json()['items'][0]
+    assert renamed['actor_full_name'] == 'Renamed current user' and renamed['actor_email'] == 'renamed@example.invalid'
+    assert renamed['resource_name'] == 'Renamed model'
+    sessions = (await get(x, '/sessions', user_id=d.owner)).json()['items']
+    login_row = next(row for row in sessions if row['id'] == str(session))
+    assert login_row['user_full_name'] == 'Renamed current user'
+    assert login_row['user_email'] == 'renamed@example.invalid'
+    assert login_row['agency_name_at_login'] == 'Historical login agency' and login_row['role_at_login'] == 'analyst'
+    assert await x.c.fetchrow('SELECT * FROM public.audit_events WHERE id=$1', event) == before_event
+    assert await x.c.fetchrow('SELECT * FROM public.auth_sessions WHERE id=$1', session) == before_session
+
+
+@pytest.mark.asyncio
+async def test_deleted_display_targets_keep_history_and_do_not_invent_actors(supervision):
+    x, d = supervision, supervision.data
+    agency, user = await seed_owner(x.c)
+    model = await x.c.fetchval("INSERT INTO public.buses_models(user_id,name,specs) VALUES($1,'Disposable label','{}') RETURNING id", user)
+    event = await x.c.fetchval("INSERT INTO public.audit_events(category,action,outcome,actor_kind,actor_user_id,actor_role,owner_user_id,resource_type,resource_id,deduplication_key) "
+        "VALUES('activity','work.deleted','succeeded','user',$1,'analyst',$1,'bus_model',$2,'labels-deleted') RETURNING id", user, model)
+    session = await x.c.fetchval("INSERT INTO public.auth_sessions(user_id,agency_id_at_login,agency_name_at_login,expires_at) "
+        "VALUES($1,$2,'Deleted user login agency',clock_timestamp()+interval '1 day') RETURNING id", user, agency)
+    before = await x.c.fetchrow('SELECT * FROM public.audit_events WHERE id=$1', event)
+    await x.c.execute('DELETE FROM public.buses_models WHERE id=$1', model)
+    await x.c.execute('DELETE FROM public.users WHERE id=$1', user)
+    row = (await get(x, f'/events/{event}')).json()
+    assert row['actor_user_id'] == row['owner_user_id'] == str(user) and row['resource_id'] == str(model)
+    assert all(row[key] is None for key in ('actor_full_name', 'actor_email', 'owner_full_name', 'owner_email', 'resource_name'))
+    login_row = (await get(x, '/sessions', user_id=user)).json()['items'][0]
+    assert login_row['id'] == str(session) and login_row['user_full_name'] is login_row['user_email'] is None
+    assert login_row['agency_name_at_login'] == 'Deleted user login agency'
+    automatic = (await get(x, f'/events/{d.event}')).json()
+    assert automatic['actor_kind'] == 'system' and automatic['actor_user_id'] is automatic['actor_full_name'] is None
+    assert automatic['owner_full_name'] == 'Name_100%'
+    assert await x.c.fetchrow('SELECT * FROM public.audit_events WHERE id=$1', event) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('resource_type,fixture_key,expected', [
+    ('user', 'owner', 'Name_100%'), ('prediction_run', 'pred', 'Block'),
+    ('optimization_run', 'opt', None), ('yearly_analysis', 'analysis', 'Annual'),
+    ('bus_model', 'model', 'Saved model'), ('bus', 'bus', 'Bus'),
+    ('depot', 'depot', 'Depot'), ('shift', 'shift', 'Block'),
+    ('auxiliary_trip', 'aux', 'Depot transfer'), ('gtfs_trip', 'trip', None),
+    ('gtfs_stop', 'stop', 'Saved stop'), ('gtfs_route', 'route', 'Long route name'),
+])
+async def test_resource_display_labels_use_public_names_without_rewriting_events(supervision, resource_type, fixture_key, expected):
+    x, d = supervision, supervision.data
+    await x.c.execute("UPDATE public.gtfs_routes SET route_short_name='',route_long_name='Long route name' WHERE id=$1", d.route)
+    await x.c.execute("UPDATE public.gtfs_trips SET trip_headsign='Depot transfer' WHERE id=$1", d.aux)
+    resource = getattr(d, fixture_key)
+    event = await x.c.fetchval("INSERT INTO public.audit_events(category,action,outcome,actor_kind,resource_type,resource_id,deduplication_key) "
+        "VALUES('activity','work.updated','succeeded','system',$1,$2,'labels-matrix') RETURNING id", resource_type, resource)
+    before = await x.c.fetchrow('SELECT * FROM public.audit_events WHERE id=$1', event)
+    detail = (await get(x, f'/events/{event}')).json()
+    assert detail['resource_name'] == expected
+    listing = (await get(x, '/events', resource_id=resource, action='work.updated')).json()
+    assert listing['total'] == 1 and listing['count'] == 1
+    assert listing['items'][0]['resource_name'] == expected
+    assert detail['actor_user_id'] is detail['actor_full_name'] is None
+    assert detail['resource_agency_id'] is detail['resource_agency_name'] is None
+    assert CANARY not in json.dumps(detail)
+    assert await x.c.fetchrow('SELECT * FROM public.audit_events WHERE id=$1', event) == before
+
+
+@pytest.mark.asyncio
+async def test_event_reference_availability_preserves_deleted_history_and_valid_targets(supervision):
+    x, d = supervision, supervision.data
+    before = await x.c.fetchrow('SELECT * FROM public.audit_events WHERE id=$1', d.event)
+    body = (await get(x, f'/events/{d.event}')).json()
+    missing = next(r for r in body['references'] if r['kind'] == 'bus-models')
+    assert missing['available'] is False and missing['detail_url'] is None
+    owner = next(r for r in body['references'] if r['kind'] == 'users')
+    assert owner['available'] is True and owner['detail_url'] == f'{BASE}/users/{d.owner}'
+    event = await x.c.fetchval("INSERT INTO public.audit_events(category,action,outcome,actor_kind,resource_type,resource_id,metadata,deduplication_key) "
+        "VALUES('activity','simulation.submitted','succeeded','system','optimization_run',$1,$2,'event-references') RETURNING id", d.opt,
+        json.dumps({'runs': [{'type': 'prediction_run', 'id': str(d.pred)}, {'type': 'prediction_run', 'id': str(d.pred)}]}))
+    refs = (await get(x, f'/events/{event}')).json()['references']
+    assert len(refs) == 2 and all(r['available'] for r in refs)
+    assert {r['detail_url'] for r in refs} == {f'{BASE}/runs/optimization/{d.opt}', f'{BASE}/runs/prediction/{d.pred}'}
+    # The old event remains byte-for-byte unchanged; only inspection observations append.
+    assert await x.c.fetchrow('SELECT * FROM public.audit_events WHERE id=$1', d.event) == before
+
+
+@pytest.mark.asyncio
+async def test_event_reference_to_history_outside_retention_has_no_active_link(supervision):
+    x = supervision
+    old = await x.c.fetchval("INSERT INTO public.audit_events(category,action,outcome,actor_kind,occurred_at,deduplication_key) "
+        "VALUES('activity','work.updated','succeeded','system',clock_timestamp()-interval '10000 days','old-reference') RETURNING id")
+    event = await x.c.fetchval("INSERT INTO public.audit_events(category,action,outcome,actor_kind,resource_type,resource_id,deduplication_key) "
+        "VALUES('activity','supervision.detail_viewed','succeeded','system','audit_event',$1,'reference-outside-history') RETURNING id", old)
+    body = (await get(x, f'/events/{event}')).json()
+    assert body['references'] == [{'kind': 'events', 'id': str(old), 'available': False, 'detail_url': None}]

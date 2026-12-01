@@ -173,6 +173,8 @@ class AgencySummary(BaseModel):
 class SessionSummary(BaseModel):
     id: UUID
     user_id: UUID
+    user_full_name: str | None = None
+    user_email: str | None = None
     agency_id_at_login: UUID | None
     agency_name_at_login: str | None
     role_at_login: str | None
@@ -209,14 +211,19 @@ class EventSummary(BaseModel):
     outcome: str
     actor_kind: str
     actor_user_id: UUID | None
+    actor_full_name: str | None = None
+    actor_email: str | None = None
     actor_role: str | None
     actor_agency_id: UUID | None
     actor_agency_name: str | None
     owner_user_id: UUID | None
+    owner_full_name: str | None = None
+    owner_email: str | None = None
     resource_agency_id: UUID | None
     resource_agency_name: str | None
     resource_type: str | None
     resource_id: UUID | None
+    resource_name: str | None = None
     session_id: UUID | None
     request_id: UUID | None
     operation_id: UUID | None
@@ -235,9 +242,17 @@ class EventSummary(BaseModel):
         return 'unknown'
 
 
+class RelatedReference(BaseModel):
+    kind: str
+    id: UUID
+    available: bool
+    detail_url: str | None = None
+
+
 class EventDetail(EventSummary):
     read_only: Literal[True] = True
     meta: SupervisionMeta
+    references: list[RelatedReference] = Field(default_factory=list)
 
 
 class WorkSummary(AgencyContext):
@@ -246,6 +261,8 @@ class WorkSummary(AgencyContext):
     kind: WorkKind
     name: str | None
     owner_user_id: UUID | None
+    owner_full_name: str | None = None
+    owner_email: str | None = None
     created_at: datetime | None
     status: str | None
     operation_id: UUID | None
@@ -253,13 +270,6 @@ class WorkSummary(AgencyContext):
     completed_at: datetime | None = None
     duration_seconds: float | None = None
     result_available: bool = False
-
-
-class RelatedReference(BaseModel):
-    kind: str
-    id: UUID
-    available: bool
-    detail_url: str | None = None
 
 
 class WorkDetail(WorkSummary):
