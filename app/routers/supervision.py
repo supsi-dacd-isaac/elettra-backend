@@ -5,14 +5,15 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import ValidationError
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.auth import require_supervisor
 from app.core.config import get_cached_settings
 from app.database import AsyncSessionLocal, get_async_session
+from app.models import GtfsAgencies
 from app.schemas.supervision import (
-    AgencySummary, EventDetail, EventFilters, EventSummary, IdentityFilters, NoFilters, Overview,
+    AgencyOptions, AgencySummary, EventDetail, EventFilters, EventSummary, IdentityFilters, NoFilters, Overview,
     OverviewFilters, ResourceKind, RunFilters, RunKind, SessionFilters, SessionSummary,
     SupervisionPage, UserDetail, UserSummary, WorkDetail, WorkFilters, WorkSummary,
 )
@@ -50,6 +51,18 @@ async def get_reader(request: Request, user=Depends(require_supervisor), auth_db
 
 
 Reader = Annotated[SupervisionReader, Depends(get_reader)]
+
+
+@router.get('/agency-options', response_model=AgencyOptions)
+async def agency_options(filters: Annotated[NoFilters, Query()], user=Depends(require_supervisor),
+                         db=Depends(get_async_session)):
+    """Static name/ID directory, without historical coverage or work aggregates."""
+    try:
+        rows = await db.execute(select(GtfsAgencies.id, GtfsAgencies.agency_name.label('name'))
+                                .order_by(GtfsAgencies.agency_name, GtfsAgencies.id))
+        return AgencyOptions(items=[dict(row) for row in rows.mappings()])
+    except SQLAlchemyError:
+        raise unavailable() from None
 
 
 @router.get('/overview', response_model=Overview)

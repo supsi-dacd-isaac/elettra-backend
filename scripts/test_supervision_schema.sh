@@ -11,6 +11,7 @@ task_image="${SUPERVISION_TEST_POSTGRES_IMAGE:-postgres:18-alpine}"
 task_tests=(tests/test_supervision_schema_pg.py tests/test_supervision_schema_runtime.py)
 case "${1:-}" in
   '') ;;
+  --agency-options) task_tests=(tests/test_supervision_agency_options_pg.py tests/test_supervisor_authorization.py) ;;
   --api) task_tests+=(tests/test_supervision_api_pg.py tests/test_supervision_privacy.py tests/test_supervisor_authorization.py) ;;
   --work) task_tests+=(tests/test_work_audit_pg.py tests/test_work_audit_http_pg.py) ;;
   --authorization) task_tests+=(tests/test_supervisor_authorization.py tests/test_supervisor_provisioning_pg.py tests/test_supervisor_cli.py tests/auth/test_role_authorization_contract.py) ;;

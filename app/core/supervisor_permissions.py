@@ -7,7 +7,7 @@ from fastapi import HTTPException, Request
 # These existing reads use local SQL/configuration, without external jobs.
 SUPERVISOR_ROUTES = frozenset({
     *(('GET', '/api/v1/supervision' + path) for path in (
-        '/overview', '/agencies', '/users', '/users/{user_id}', '/sessions', '/events', '/events/{event_id}',
+        '/overview', '/agencies', '/agency-options', '/users', '/users/{user_id}', '/sessions', '/events', '/events/{event_id}',
         '/runs', '/runs/{kind}/{run_id}', '/analyses', '/analyses/{analysis_id}',
         '/resources/{kind}', '/resources/{kind}/{resource_id}',
     )),

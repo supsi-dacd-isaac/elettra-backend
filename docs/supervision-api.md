@@ -14,6 +14,16 @@ helpers retain their scope; supervision never impersonates another user.
 
 ## Query and response contract
 
+`GET /api/v1/supervision/agency-options` is the lightweight agency-filter
+directory. It requires the same current supervisor role and valid session, but
+returns only `{schema_version: 1, items: [{id, name}]}` for all current agencies,
+ordered by name and ID. It accepts no filters and does not initialize the
+historical reader or calculate users, saved-work counts or coverage. The
+existing `/agencies` dashboard endpoint keeps its pagination and statistics.
+Responses retain `private, no-store`; the frontend may keep this static
+directory in memory for the current session. No SQL migration, data rewrite,
+new grants or database cache table is required.
+
 The typed OpenAPI schemas are in `app/schemas/supervision.py`. Lists retain the
 existing pagination envelope and 20/50/100 page sizes, adding `meta`. Details
 include `schema_version: 1`, `read_only: true` and typed references with

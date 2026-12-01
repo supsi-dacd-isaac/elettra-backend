@@ -162,6 +162,16 @@ class UserDetail(UserSummary):
     meta: SupervisionMeta
 
 
+class AgencyOption(BaseModel):
+    id: UUID
+    name: str
+
+
+class AgencyOptions(BaseModel):
+    schema_version: Literal[1] = 1
+    items: list[AgencyOption]
+
+
 class AgencySummary(BaseModel):
     id: UUID
     name: str
