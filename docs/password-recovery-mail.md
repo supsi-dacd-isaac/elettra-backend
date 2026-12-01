@@ -1,9 +1,8 @@
-# Password recovery mail service (step 3)
+# Password recovery mail service
 
 The [storage foundations](password-recovery-storage.md) now have typed opt-in
 configuration, fixed-size AES-GCM envelopes, HMAC credential binding, four-language
-text/HTML email templates and a separate persistent worker. The public request
-and confirmation APIs still follow in steps 4/5. No existing deployment is
+text/HTML email templates and a separate persistent worker. The public request and confirmation APIs use this persistent delivery queue. No existing deployment is
 enabled or migrated by this change.
 
 Recovery defaults to disabled. The API's existing login and supervision still

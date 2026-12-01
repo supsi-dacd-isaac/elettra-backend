@@ -1,6 +1,7 @@
 """Four-language mail templates and a killable, bounded SMTP subprocess."""
 import asyncio
 from email.message import EmailMessage
+from email.policy import SMTP,SMTPUTF8
 from html import escape
 import json
 import sys
@@ -32,7 +33,7 @@ def render_mail(row, payload, settings):
         message['Subject'] = words[4]
         message.set_content(words[5])
         message.add_alternative(f'<p>{escape(words[5])}</p>', subtype='html')
-    return message.as_string()
+    return message.as_string(policy=SMTP if payload['email'].isascii() else SMTPUTF8)
 
 
 async def send_mail(row, payload, settings):

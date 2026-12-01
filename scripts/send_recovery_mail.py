@@ -21,11 +21,13 @@ def main():
             if data['oauth_token']:
                 raw = f'user={data["username"]}\x01auth=Bearer {data["oauth_token"]}\x01\x01'
                 status, _ = smtp.docmd('AUTH', 'XOAUTH2 ' + base64.b64encode(raw.encode()).decode())
+                if status == 334:status, _ = smtp.docmd('')
                 if status != 235:
                     raise smtplib.SMTPAuthenticationError(status,b'')
             elif data['password']:
                 smtp.login(data['username'],data['password'])
-            rejected = smtp.sendmail(data['sender'],[data['recipient']],data['message'].encode())
+            options=[] if data['recipient'].isascii() and data['sender'].isascii() else ['SMTPUTF8']
+            rejected = smtp.sendmail(data['sender'],[data['recipient']],data['message'].encode(),mail_options=options)
             if rejected:
                 raise smtplib.SMTPRecipientsRefused(rejected)
         print('sent'); return 0

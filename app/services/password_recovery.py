@@ -87,7 +87,10 @@ async def confirm_reset(db,token,password,confirmation,language,settings,request
                 or not hmac.compare_digest(bytes(proof.credential_binding).hex(),binding(snap,settings,proof.binding_key_version))):
             raise invalid_link()
         if password!=confirmation:raise validation_error('password_mismatch')
-        if len(password.encode('utf-8'))>72:raise validation_error('password_too_long')
+        try:encoded=password.encode('utf-8')
+        except UnicodeError:raise validation_error('password_policy') from None
+        if len(encoded)>72:raise validation_error('password_too_long')
+        if '\x00' in password:raise validation_error('password_policy')
         try:
             validate_password_strength(password)
             await asyncio.wait_for(validate_password_breach(password),5)
