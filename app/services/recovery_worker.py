@@ -20,6 +20,15 @@ class LeaseLost(Exception):
     pass
 
 
+async def status(sessions):
+    """Aggregate metadata only, available to the restricted maintenance identity."""
+    async with sessions() as db,db.begin():
+        await db.execute(text("SET LOCAL statement_timeout='5s'"))
+        rows=await db.execute(text("SELECT purpose,state,count(*) AS count FROM public.password_recovery_jobs GROUP BY purpose,state ORDER BY purpose,state"))
+        age=await db.scalar(text("SELECT EXTRACT(epoch FROM clock_timestamp()-min(created_at)) FROM public.password_recovery_jobs WHERE completed_at IS NULL"))
+        return {'jobs':[dict(r) for r in rows.mappings()], 'oldest_pending_seconds':max(0,int(age)) if age is not None else None}
+
+
 async def user_snapshot(db, id):
     return (await db.execute(select(*USER_COLUMNS).where(Users.id == UUID(str(id))))).mappings().first()
 

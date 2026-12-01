@@ -14,13 +14,14 @@ async def run(args):
     from app.core.config import get_settings
     from app.core.password_recovery_config import validate_recovery_secrets
     from app.services.recovery_worker import process_one, cleanup
-    name = 'PASSWORD_RECOVERY_MAINTENANCE_DATABASE_URL' if args.cleanup else 'PASSWORD_RECOVERY_WORKER_DATABASE_URL'
+    maintenance=args.cleanup or args.status
+    name = 'PASSWORD_RECOVERY_MAINTENANCE_DATABASE_URL' if maintenance else 'PASSWORD_RECOVERY_WORKER_DATABASE_URL'
     raw = os.environ.get(name)
     if not raw or not os.environ.get('ELETTRA_CONFIG_FILE'):
         raise RuntimeError('Configure explicit recovery service database credentials and ELETTRA_CONFIG_FILE')
     settings = get_settings(strict_file=True)
     validate_recovery_secrets(settings)
-    if not args.cleanup and not settings.password_recovery.enabled:
+    if not maintenance and not settings.password_recovery.enabled:
         raise RuntimeError('Password recovery is disabled')
     url=make_url(raw)
     if url.drivername not in {'postgresql','postgresql+asyncpg'}:
@@ -29,7 +30,10 @@ async def run(args):
     sessions=async_sessionmaker(engine,expire_on_commit=False)
     try:
         async with sessions() as db:
-            await validate_password_recovery_storage(db,principal='maintainer' if args.cleanup else 'worker')
+            await validate_password_recovery_storage(db,principal='maintainer' if maintenance else 'worker')
+        if args.status:
+            from app.services.recovery_worker import status
+            print(json.dumps(await status(sessions)));return
         if args.cleanup:
             print(json.dumps(await cleanup(sessions,apply=args.apply,batch_size=args.batch_size)));return
         while True:
@@ -41,8 +45,10 @@ async def run(args):
 
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--once',action='store_true')
-    parser.add_argument('--cleanup',action='store_true')
+    modes=parser.add_mutually_exclusive_group()
+    modes.add_argument('--once',action='store_true')
+    modes.add_argument('--cleanup',action='store_true')
+    modes.add_argument('--status',action='store_true')
     parser.add_argument('--apply',action='store_true')
     parser.add_argument('--batch-size',type=int,default=100)
     args=parser.parse_args(argv)

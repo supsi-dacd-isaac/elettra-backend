@@ -9,7 +9,7 @@ from app.core.auth import verify_password
 from app.core.security_audit_config import SecurityAuditSettings
 from app.services.security_audit import SecurityAudit,get_security_audit
 from app.services.recovery_worker import process_one
-from test_supervision_schema_pg import database
+from test_supervision_schema_pg import database,RUNTIME
 from test_password_recovery_storage_pg import recovery,service
 from test_password_recovery_api_pg import public_api,request
 
@@ -21,6 +21,7 @@ async def reset_api(public_api,monkeypatch):
     import app.schemas.auth as policies
     x=public_api
     await x.c.execute('GRANT elettra_audit_writer TO elettra_recovery_test_api; GRANT SELECT ON public.users,public.gtfs_agencies TO elettra_recovery_test_api')
+    await x.c.execute(f'GRANT SELECT,INSERT,UPDATE,DELETE ON public.auth_attempt_counters TO {RUNTIME}')
     audit=SecurityAudit(x.db.sessions,SecurityAuditSettings(hash_key='separate-recovery-test-audit-key-32characters',hash_key_version='test-v1',replica_id='test',storage_timeout_seconds=5))
     x.app.dependency_overrides[get_security_audit]=lambda:audit
     monkeypatch.setattr(policies,'validate_password_breach',AsyncMock())

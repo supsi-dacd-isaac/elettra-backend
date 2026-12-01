@@ -88,6 +88,7 @@ async def request_recovery(data: RecoveryRequest,request:Request,settings=Depend
         await audit.rejected(request,exc,endpoint='password_reset_request',subject=email)
         raise
     await enqueue_request(db,email,data.language,settings)
+    await audit.recovery(request,accepted=True,subject=email)
     return {'status':'accepted','message':'If the address is registered, you will receive an email with instructions.'}
 
 
@@ -98,7 +99,12 @@ async def confirm_recovery(data:RecoveryConfirm,request:Request,settings=Depends
     token=data.token.get_secret_value()
     # No raw token becomes a counter identity, exception, audit subject or URL.
     subject=token_digest(token).hex() if token.isascii() else 'malformed'
-    await limits.enforce('confirm',request,subject=subject)
-    await confirm_reset(db,token,data.new_password.get_secret_value(),data.confirm_password.get_secret_value(),
-                        data.language,settings,request,audit)
+    try:
+        await limits.enforce('confirm',request,subject=subject)
+        await confirm_reset(db,token,data.new_password.get_secret_value(),data.confirm_password.get_secret_value(),
+                            data.language,settings,request,audit)
+    except HTTPException as exc:
+        await audit.rejected(request,exc,endpoint='password_reset_confirm')
+        if exc.status_code==400:await audit.recovery(request,accepted=False)
+        raise
     return {'status':'completed','message':'Password reset completed. Sign in with your new password.'}

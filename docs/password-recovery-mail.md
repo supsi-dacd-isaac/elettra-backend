@@ -93,3 +93,23 @@ shortcut. The final integration tests use a separately owned disposable stack.
 
 The SMTP implementation follows the [Python 3.12 SMTP client contract](https://docs.python.org/3.12/library/smtplib.html).
 Mailpit version information was checked against its [official releases](https://github.com/axllent/mailpit/releases/tag/v1.34.0).
+
+## Operational diagnostics and audit
+
+`python -m scripts.password_recovery_worker --status` uses only the explicit
+maintenance DSN and reports aggregated counts by purpose/state and the oldest
+pending age in seconds. It returns no recipient, user/job ID, token digest,
+payload, key or SMTP credential. An old pending age, increasing failed jobs or
+nonzero expired jobs requires operator investigation; SMTP acceptance alone
+does not establish mailbox delivery. Poll this command using the deployment’s
+existing monitoring; it is not a new unauthenticated HTTP status endpoint.
+
+The supervisor sees sampled anonymous request/rejection signals and the
+transactional `account.password_changed` event with `method=password_recovery`.
+Only the successful account event names its owner. Public recovery session
+revocations have an anonymous actor. Audit and delivery failures log stable
+messages without provider details; the existing security-audit readiness signal
+tracks audit failures. Rejection sampling failures never convert a rejection
+into a success, and a committed request remains accepted if its sampled signal
+cannot be recorded. Password changes, audit, revocations and completion enqueue
+remain one atomic transaction.

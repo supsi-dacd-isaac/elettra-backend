@@ -25,7 +25,7 @@ async def public_api(recovery):
     email=f'{user}@example.com'
     await c.execute('UPDATE public.users SET email=$1 WHERE id=$2',email,user)
     settings=recovery_settings();captcha=SimpleNamespace(verify=AsyncMock());limits=SimpleNamespace(enforce=AsyncMock())
-    audit=SimpleNamespace(rejected=AsyncMock())
+    audit=SimpleNamespace(rejected=AsyncMock(),recovery=AsyncMock())
     app=FastAPI();app.include_router(api.router,prefix='/auth/password-reset')
     async with service(recovery,'api') as sessions:
         async def db():
