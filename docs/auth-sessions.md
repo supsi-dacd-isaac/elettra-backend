@@ -3,8 +3,9 @@
 The [password recovery contract](password-recovery-contract.md) specifies the
 planned public email-link recovery flow, including transactional password
 replacement and revocation through the existing session machinery. That
-follow-up is currently documentation only; `/auth/me/password` still requires
-the current password.
+follow-up now has [SQL/ORM storage foundations](password-recovery-storage.md);
+the public recovery endpoints are not yet implemented. `/auth/me/password`
+still requires the current password.
 
 The [global-supervisor authentication follow-up](global-supervisor-auth.md) now
 implements null-agency supervisor login, profile, session and audit handling on

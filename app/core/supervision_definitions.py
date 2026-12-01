@@ -1,6 +1,8 @@
 """Version-one storage vocabulary; not public account-management permissions."""
 
-AUDIT_ACTIONS = (
+from app.core.password_recovery_definitions import RECOVERY_SECURITY_ACTIONS
+
+LEGACY_AUDIT_ACTIONS = (
     "auth.login_succeeded", "auth.logout", "auth.login_failed",
     "auth.captcha_rejected", "auth.captcha_unavailable", "auth.rate_limited",
     "auth.authorization_denied", "auth.session_revoked",
@@ -10,10 +12,12 @@ AUDIT_ACTIONS = (
     "simulation.submitted", "simulation.started", "simulation.completed",
     "simulation.failed", "supervision.detail_viewed",
 )
-SECURITY_ACTIONS = (
+LEGACY_SECURITY_ACTIONS = (
     "auth.login_failed", "auth.captcha_rejected", "auth.captcha_unavailable",
     "auth.rate_limited", "auth.authorization_denied",
 )
+AUDIT_ACTIONS = LEGACY_AUDIT_ACTIONS + RECOVERY_SECURITY_ACTIONS
+SECURITY_ACTIONS = LEGACY_SECURITY_ACTIONS + RECOVERY_SECURITY_ACTIONS
 STORED_ROLES = ("admin", "analyst", "viewer", "supervisor")
 SESSION_END_REASONS = (
     "logout", "password_changed", "identity_changed", "role_changed",

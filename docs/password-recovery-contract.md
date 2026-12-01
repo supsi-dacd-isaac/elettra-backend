@@ -1,8 +1,9 @@
 # Password recovery contract (step 1)
 
-Status: design agreed for implementation on `codex/password-recovery`.
-This document defines future behavior; the endpoints, tables, worker and UI
-described below are not implemented or activated by this commit. The frontend
+Status: contract defined on `codex/password-recovery`; the
+[step-2 storage foundations](password-recovery-storage.md) are now implemented
+as SQL/ORM artifacts, without applying them to the existing deployment.
+The endpoints, worker and UI described below remain future behavior. The frontend
 has a branch with the same name. Both branches start from the local monitoring
 merges; push and release remain separate, later operations.
 

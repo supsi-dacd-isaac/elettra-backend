@@ -158,8 +158,10 @@ reviewed revisions, complete frontend checks, backend scope, and runtime status.
 
 The [password recovery contract](docs/password-recovery-contract.md) defines the
 next self-service email recovery feature, including local Mailpit delivery and
-the planned `elettra@supsi.ch` sender. It is a design contract only; the recovery
-APIs, storage and UI are not yet implemented.
+the planned `elettra@supsi.ch` sender. The
+[storage foundations](docs/password-recovery-storage.md) supply migration 017,
+fresh-install SQL, ORM and compatible catalogue/grant checks. Recovery APIs,
+mail delivery and UI remain future steps.
 
 The [supervision and activity audit contract](docs/supervision-contract.md)
 defines the planned global read-only supervisor, session lifecycle, event

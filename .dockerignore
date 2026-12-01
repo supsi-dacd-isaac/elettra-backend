@@ -66,4 +66,5 @@ db/migrations/**
 ops/**
 !ops/revoke_restored_sessions.sql
 !db/migrations/016_global_supervisor_storage.sql
+!db/migrations/017_password_recovery.sql
 !ops/enforce_global_supervisors.sql
