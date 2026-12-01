@@ -45,6 +45,8 @@ def event_metadata(action, metadata, *, allowed_endpoints=()):
     """Revalidate old/operator events too; unknown metadata never escapes."""
     metadata = metadata if isinstance(metadata, dict) else {}
     result = {}
+    if action == 'account.password_changed' and metadata.get('method') == 'password_recovery':
+        result['method']='password_recovery'
     if action in {'account.updated', 'work.created', 'work.updated'}:
         fields = metadata.get('changed_fields')
         if isinstance(fields, list):
@@ -79,7 +81,7 @@ def event_metadata(action, metadata, *, allowed_endpoints=()):
                     pass
     if action.startswith('auth.'):
         endpoint = metadata.get('endpoint')
-        if isinstance(endpoint, str) and (endpoint in {'login', 'register'} or endpoint in allowed_endpoints):
+        if isinstance(endpoint, str) and (endpoint in {'login', 'register', 'password_reset_request', 'password_reset_confirm'} or endpoint in allowed_endpoints):
             result['endpoint'] = endpoint
         if isinstance(metadata.get('dimension'), str) and metadata['dimension'] in {'ip', 'account', 'pair'}:
             result['dimension'] = metadata['dimension']

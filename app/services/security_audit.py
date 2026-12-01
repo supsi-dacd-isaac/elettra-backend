@@ -21,7 +21,7 @@ ACTIVITY_FIELDS = {
     'auth.login_succeeded': {'expires_at', 'captcha_verified'}, 'auth.logout': set(),
     'auth.session_revoked': {'reason'}, 'account.created': {'captcha_verified'},
     'account.updated': {'changed_fields'}, 'account.deleted': set(),
-    'account.password_changed': set(), 'account.role_changed': {'previous_role', 'role'},
+    'account.password_changed': {'method'}, 'account.role_changed': {'previous_role', 'role'},
 }
 
 
@@ -64,6 +64,8 @@ class SecurityAudit:
         metadata = metadata or {}
         if action not in ACTIVITY_FIELDS or set(metadata) - ACTIVITY_FIELDS[action]:
             raise ValueError('Unsupported authentication activity metadata')
+        if action == 'account.password_changed' and metadata and metadata.get('method') != 'password_recovery':
+            raise ValueError('Unsupported password change method')
         resource_agency, resource_name = await verified_identity_agency(db, user, agency_name=agency_name)
         sid = session_id or getattr(request.state, 'auth_session_id', None)
         target = resource_id or user.id
@@ -112,6 +114,16 @@ class SecurityAudit:
             # Rejection remains a rejection; never echo SQL/DSN/input/provider data.
             self.note_failure()
 
+    async def recovery(self, request, *, accepted, subject=None):
+        """Anonymous, sampled signals: no account lookup, proof, queue ID or delivery state."""
+        action='auth.password_reset_requested' if accepted else 'auth.password_reset_rejected'
+        endpoint='password_reset_request' if accepted else 'password_reset_confirm'
+        try:
+            await asyncio.wait_for(self._rejected(request,action,
+                'recovery_requested' if accepted else 'invalid_recovery_link',endpoint,subject,None),
+                self.settings.storage_timeout_seconds)
+        except Exception:self.note_failure()
+
     async def _rejected(self, request, action, reason, endpoint, subject, user):
         ip_hash = self.pseudonym('ip', _client_address(request))
         subject_hash = self.pseudonym('subject', subject.strip().casefold()) if subject is not None else None
@@ -131,7 +143,7 @@ class SecurityAudit:
                 metadata['dimension'] = dimension
             agency_id, agency_name = (None, None) if user is None else await verified_identity_agency(db, user)
             db.add(AuditEvents(category='security', action=action,
-                               outcome='failed' if action in {'auth.login_failed', 'auth.captcha_unavailable'} else 'denied',
+                               outcome='succeeded' if action=='auth.password_reset_requested' else 'failed' if action in {'auth.login_failed', 'auth.captcha_unavailable'} else 'denied',
                                actor_kind='user' if user is not None else 'anonymous',
                                actor_user_id=user.id if user is not None else None,
                                actor_role=user.role if user is not None else None,

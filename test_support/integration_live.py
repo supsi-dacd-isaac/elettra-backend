@@ -32,14 +32,18 @@ async def prepare():
             await c.execute("INSERT INTO gtfs_agencies(id,gtfs_agency_id,agency_name,agency_url,agency_timezone) "
                             "VALUES($1,$2,$3,'https://example.invalid','Europe/Zurich')", agency, str(agency), 'Integration ' + name.title())
         users = {}
-        for name, role, agency in [('owner', 'analyst', 'alpha'), ('other', 'analyst', 'beta'),
+        identities = [('owner', 'analyst', 'alpha'), ('other', 'analyst', 'beta'),
                                   ('supervisor', 'analyst', 'alpha'), ('admin', 'admin', 'alpha'),
                                   ('viewer', 'viewer', 'alpha'), ('challenge', 'analyst', 'beta'),
-                                  ('sessions', 'analyst', 'alpha')]:
+                                  ('sessions', 'analyst', 'alpha')]
+        if os.environ.get('ELETTRA_INTEGRATION_RECOVERY')=='1':
+            identities += [(f'recovery_{role}_{surface}',role,'alpha' if role=='analyst' else None)
+                for role in ('analyst','supervisor') for surface in ('desktop','mobile')]
+        for name,role,agency in identities:
             uid, email = uuid4(), name + '@integration.example.com'
             await c.execute("INSERT INTO users(id,company_id,email,full_name,password_hash,role) VALUES($1,$2,$3,$4,$5,$6)",
-                            uid, agencies[agency], email, 'Integration ' + name, get_password_hash(PASSWORD), role)
-            users[name] = dict(id=str(uid), email=email, password=PASSWORD, role=role, agency_id=str(agencies[agency]))
+                            uid, agencies[agency] if agency else None, email, 'Integration ' + name, get_password_hash(PASSWORD), role)
+            users[name] = dict(id=str(uid), email=email, password=PASSWORD, role=role, agency_id=str(agencies[agency]) if agency else None)
         owner = UUID(users['owner']['id'])
         ids = {name: uuid4() for name in ('model', 'bus', 'shift', 'stop', 'depot', 'route', 'trip', 'aux',
                                         'prediction', 'pending', 'optimization', 'analysis', 'event', 'deleted')}
@@ -77,9 +81,15 @@ async def prepare():
                         ids['event'], owner, agencies['alpha'], ids['deleted'], json.dumps({'password_hash': CANARY}))
         await c.execute("CREATE ROLE elettra_live_runtime LOGIN PASSWORD 'integration-runtime-password'; GRANT elettra_audit_writer TO elettra_live_runtime")
         # Preserve the append-only audit/session/state grants from migration 013.
-        tables = await c.fetch("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('audit_events','auth_sessions','supervision_state','supervision_agency_provenance')")
+        tables = await c.fetch("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('audit_events','auth_sessions','supervision_state','supervision_agency_provenance','password_recovery_jobs','password_reset_tokens')")
         for row in tables:
             await c.execute(f'GRANT SELECT,INSERT,UPDATE,DELETE ON public."{row[0]}" TO elettra_live_runtime')
+        await c.execute('GRANT elettra_recovery_api TO elettra_live_runtime')
+        if os.environ.get('ELETTRA_INTEGRATION_RECOVERY')=='1':
+            await c.execute("CREATE ROLE elettra_live_recovery_worker LOGIN PASSWORD 'integration-worker-password'; GRANT elettra_recovery_worker TO elettra_live_recovery_worker")
+            for name,user in users.items():
+                if name.startswith('recovery_'):
+                    await c.execute("INSERT INTO buses_models(user_id,name,specs) VALUES($1,'Recovery preserved model',$2)",UUID(user['id']),json.dumps({'battery':350,'nested':[1,None,True]}))
         await c.execute('GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO elettra_live_runtime')
         engine = create_async_engine(DATABASE_URL.replace('postgresql://', 'postgresql+asyncpg://', 1))
         try:
@@ -106,7 +116,8 @@ if __name__ == '__main__':
     asyncio.run(prepare())
 else:
     from main import app
-    from app.routers import auth
+    from app.routers import auth,password_recovery
+    import app.schemas.auth as password_policies
     from test_support.captcha import offline_turnstile_verifier
 
     # Boundary-only doubles: the production verifier still parses/validates the
@@ -115,6 +126,8 @@ else:
     async def offline_breach_check(password):
         return None
     auth.validate_password_breach = offline_breach_check
+    password_policies.validate_password_breach = offline_breach_check
+    app.dependency_overrides[password_recovery.get_recovery_captcha] = offline_turnstile_verifier
 
     @app.get('/api/v1/__integration__/identity', include_in_schema=False)
     async def integration_identity():

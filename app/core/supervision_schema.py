@@ -1,4 +1,4 @@
-"""Read-only preflight for migrations 013/014/015/016 and effective runtime grants."""
+"""Read-only preflight for 013–016, optional 017 and effective runtime grants."""
 
 import json
 import re
@@ -9,13 +9,15 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.schema import CreateIndex
 
 from app.models import AuditEvents, AuthSessions, SupervisionState, PredictionRuns, OptimizationRuns, YearlyAnalysis, Users, SupervisionAgencyProvenance
-from app.core.supervision_definitions import GUARD_FUNCTION_BODIES
+from app.core.supervision_definitions import GUARD_FUNCTION_BODIES, LEGACY_AUDIT_ACTIONS, LEGACY_SECURITY_ACTIONS, sql_text_array
+from app.core.password_recovery_definitions import RECOVERY_TABLE_NAMES
+from app.core.password_recovery_storage import RECOVERY_CATALOG_SQL, recovery_schema_problems
 
 
-MIGRATION = "db/migrations/013_supervision_schema.sql, 014_simulation_audit_operation.sql, 015_supervision_history_floors.sql and 016_global_supervisor_storage.sql"
+MIGRATION = "db/migrations/013_supervision_schema.sql, 014_simulation_audit_operation.sql, 015_supervision_history_floors.sql and 016_global_supervisor_storage.sql; 017_password_recovery.sql for installed/enabled recovery"
 NEW_TABLES = (SupervisionState.__table__, AuthSessions.__table__, AuditEvents.__table__, SupervisionAgencyProvenance.__table__)
 WORK_TABLES = (PredictionRuns.__table__, OptimizationRuns.__table__, YearlyAnalysis.__table__)
-TABLE_NAMES = [table.name for table in (*NEW_TABLES, *WORK_TABLES)] + ["users"]
+TABLE_NAMES = [table.name for table in (*NEW_TABLES, *WORK_TABLES)] + ["users", *RECOVERY_TABLE_NAMES]
 TRIGGERS = {
     'supervision_agency_provenance': ('agency_provenance_immutable', 'reject_agency_provenance_change'),
     "audit_events": ("audit_events_immutable", "reject_audit_event_update"),
@@ -39,8 +41,13 @@ SELECT jsonb_build_object(
     WHERE n.nspname='public' AND c.relname=ANY(:tables)),
   'constraints', (SELECT jsonb_agg(jsonb_build_object(
       'table', c.relname, 'name', k.conname, 'kind', k.contype,
-      'validated', k.convalidated, 'referenced_table', CASE WHEN k.contype='f' THEN k.confrelid::regclass::text END,
+      'validated', k.convalidated, 'enforced', COALESCE((to_jsonb(k)->>'conenforced')::boolean,true),
+      'referenced_table', CASE WHEN k.contype='f' THEN k.confrelid::regclass::text END,
       'delete_action', k.confdeltype, 'update_action', k.confupdtype, 'expression', pg_get_expr(k.conbin, k.conrelid),
+      'deferrable', k.condeferrable, 'initially_deferred', k.condeferred,
+      'referenced_columns', (SELECT jsonb_agg(a.attname ORDER BY p.ordinality)
+          FROM unnest(k.confkey) WITH ORDINALITY p(attnum, ordinality)
+          JOIN pg_attribute a ON a.attrelid=k.confrelid AND a.attnum=p.attnum),
       'columns', (SELECT jsonb_agg(a.attname ORDER BY p.ordinality)
           FROM unnest(k.conkey) WITH ORDINALITY p(attnum, ordinality)
           JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=p.attnum)))
@@ -90,7 +97,10 @@ SELECT jsonb_build_object(
         OR has_any_column_privilege(current_user, to_regclass('public.supervision_agency_provenance'), 'INSERT,UPDATE,REFERENCES'),
     'state_read', has_table_privilege(current_user, to_regclass('public.supervision_state'), 'SELECT'),
     'state_mutate', has_table_privilege(current_user, to_regclass('public.supervision_state'), 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'),
-    'state_column_update', has_any_column_privilege(current_user, to_regclass('public.supervision_state'), 'UPDATE'))
+    'state_column_update', has_any_column_privilege(current_user, to_regclass('public.supervision_state'), 'UPDATE')),
+  'recovery', (
+""" + RECOVERY_CATALOG_SQL + """
+  )
 )
 """)
 
@@ -104,13 +114,14 @@ def _normalize(expression) -> str:
     return re.sub(r'[\s()"]', '', value)
 
 
-def schema_problems(catalog: dict, *, runtime_writer: bool = True) -> list[str]:
+def schema_problems(catalog: dict, *, runtime_writer: bool = True, password_recovery_enabled: bool = False) -> list[str]:
     """Compare types, defaults, checks, indexes, guards and effective privileges."""
     problems = []
     dialect = postgresql.dialect()
     columns = {(r['table'], r['name']): r for r in catalog.get('columns') or []}
     constraints = {(r['table'], r['name']): r for r in catalog.get('constraints') or []}
     indexes = {(r['table'], r['name']): r for r in catalog.get('indexes') or []}
+    recovery_installed = bool((catalog.get('recovery') or {}).get('relations'))
     for table in (*NEW_TABLES, *WORK_TABLES):
         expected_columns = table.columns if table in NEW_TABLES else [
             c for c in table.columns if c.name in {'agency_id_at_creation', 'agency_name_at_creation', 'started_at', 'audit_operation_id'}
@@ -129,10 +140,16 @@ def schema_problems(catalog: dict, *, runtime_writer: bool = True) -> list[str]:
                 continue
             actual = constraints.get((table.name, constraint.name))
             kind = 'c' if isinstance(constraint, CheckConstraint) else 'p' if isinstance(constraint, PrimaryKeyConstraint) else 'u'
-            if not actual or not actual['validated'] or actual['kind'] != kind:
+            if not actual or not actual['validated'] or not actual.get('enforced', True) or actual['kind'] != kind:
                 problems.append(f"constraint {constraint.name}")
-            elif kind == 'c' and _normalize(actual['expression']) != _normalize(constraint.sqltext):
-                problems.append(f"constraint definition {constraint.name}")
+            elif kind == 'c':
+                expression = constraint.sqltext
+                if not recovery_installed and constraint.name == 'audit_events_action_check':
+                    expression = f'action = ANY ({sql_text_array(LEGACY_AUDIT_ACTIONS)})'
+                elif not recovery_installed and constraint.name == 'audit_events_action_category_check':
+                    expression = f"(category = 'security') = (action = ANY ({sql_text_array(LEGACY_SECURITY_ACTIONS)}))"
+                if _normalize(actual['expression']) != _normalize(expression):
+                    problems.append(f"constraint definition {constraint.name}")
             elif kind != 'c' and actual['columns'] != [c.name for c in constraint.columns]:
                 problems.append(f"constraint keys {constraint.name}")
         for index in table.indexes:
@@ -181,6 +198,8 @@ def schema_problems(catalog: dict, *, runtime_writer: bool = True) -> list[str]:
     for name in ('elettra_audit_writer', 'elettra_audit_maintainer'):
         if name not in roles or roles[name]['unsafe']:
             problems.append(f"unprivileged group {name}")
+    problems += recovery_schema_problems(catalog, enabled=password_recovery_enabled,
+                                        principal='api' if runtime_writer and password_recovery_enabled else None)
     if not runtime_writer:
         return problems
     permissions = catalog.get('permissions') or {}
@@ -198,12 +217,12 @@ def schema_problems(catalog: dict, *, runtime_writer: bool = True) -> list[str]:
     return problems
 
 
-async def _validate_supervision_schema(session, *, runtime_writer: bool) -> None:
+async def _validate_supervision_schema(session, *, runtime_writer: bool, password_recovery_enabled: bool = False) -> None:
     try:
         catalog = (await session.execute(_CATALOG, {'tables': TABLE_NAMES})).scalar_one()
         if isinstance(catalog, str):
             catalog = json.loads(catalog)
-        problems = schema_problems(catalog, runtime_writer=runtime_writer)
+        problems = schema_problems(catalog, runtime_writer=runtime_writer, password_recovery_enabled=password_recovery_enabled)
         if not problems:
             state = (await session.execute(text(
                 "SELECT schema_version FROM public.supervision_state WHERE id = true"
@@ -219,9 +238,9 @@ async def _validate_supervision_schema(session, *, runtime_writer: bool) -> None
         )
 
 
-async def validate_supervision_schema(session) -> None:
+async def validate_supervision_schema(session, *, password_recovery_enabled: bool = False) -> None:
     """Application preflight always enforces restricted effective privileges."""
-    await _validate_supervision_schema(session, runtime_writer=True)
+    await _validate_supervision_schema(session, runtime_writer=True, password_recovery_enabled=password_recovery_enabled)
 
 
 async def validate_supervision_storage(session) -> None:

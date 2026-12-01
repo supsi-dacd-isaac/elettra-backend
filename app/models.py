@@ -3,7 +3,7 @@ import datetime
 import decimal
 import uuid
 
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Double, Enum, ForeignKeyConstraint, Index, Integer, Numeric, PrimaryKeyConstraint, REAL, String, Text, UniqueConstraint, Uuid, VARCHAR, text
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Double, Enum, ForeignKeyConstraint, Index, Integer, LargeBinary, Numeric, PrimaryKeyConstraint, REAL, String, Text, UniqueConstraint, Uuid, VARCHAR, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -12,6 +12,7 @@ from app.core.supervision_definitions import (
     WORK_CONTEXT_CHECK, USER_AGENCY_CHECK, SESSION_AGENCY_CHECK,
     PROVENANCE_RESOURCE_KINDS, PROVENANCE_BASIS, sql_text_array,
 )
+from app.core.password_recovery_definitions import TOKEN_CHECKS, JOB_CHECKS
 
 class Base(DeclarativeBase):
     pass
@@ -376,6 +377,73 @@ class AuditEvents(Base):
     ip_hash: Mapped[Optional[str]] = mapped_column(String(64))
     hash_key_version: Mapped[Optional[str]] = mapped_column(String(32))
     deduplication_key: Mapped[str] = mapped_column(String(200), nullable=False)
+
+
+class PasswordRecoveryJobs(Base):
+    """Encrypted outbox; unknown-address requests may have no user snapshot."""
+
+    __tablename__ = 'password_recovery_jobs'
+    __table_args__ = (
+        *(CheckConstraint(expression, name=name) for name, expression in JOB_CHECKS.items()),
+        PrimaryKeyConstraint('id', name='password_recovery_jobs_pkey'),
+        ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='CASCADE', name='password_recovery_jobs_user_fkey'),
+        UniqueConstraint('id', 'user_id', 'purpose', 'created_at', 'expires_at', name='password_recovery_jobs_context_key'),
+        Index('password_recovery_jobs_ready_idx', 'next_attempt_at', 'created_at', 'id', postgresql_where=text("(state = ANY (ARRAY['queued'::text, 'retry'::text]))")),
+        Index('password_recovery_jobs_lease_idx', 'lease_expires_at', 'id', postgresql_where=text("(state = 'processing'::text)")),
+        Index('password_recovery_jobs_user_idx', 'user_id', 'id', postgresql_where=text('(completed_at IS NULL)')),
+        Index('password_recovery_jobs_expiry_idx', 'expires_at', 'id'),
+        Index('password_recovery_jobs_completed_idx', 'completed_at', 'id', postgresql_where=text('(completed_at IS NOT NULL)')),
+        {'schema': 'public'},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
+    user_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    purpose: Mapped[str] = mapped_column(Text, nullable=False)
+    state: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'queued'::text"))
+    payload_ciphertext: Mapped[Optional[bytes]] = mapped_column(LargeBinary)
+    payload_nonce: Mapped[Optional[bytes]] = mapped_column(LargeBinary)
+    encryption_key_version: Mapped[Optional[str]] = mapped_column(String(32))
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text('0'))
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('clock_timestamp()'))
+    expires_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False)
+    next_attempt_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('clock_timestamp()'))
+    prepared_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+    lease_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    lease_started_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+    lease_expires_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+    completed_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+
+
+class PasswordResetTokens(Base):
+    """Only SHA-256 digests and credential bindings, never a reset secret."""
+
+    __tablename__ = 'password_reset_tokens'
+    __table_args__ = (
+        *(CheckConstraint(expression, name=name) for name, expression in TOKEN_CHECKS.items()),
+        PrimaryKeyConstraint('id', name='password_reset_tokens_pkey'),
+        UniqueConstraint('token_hash', name='password_reset_tokens_hash_key'),
+        UniqueConstraint('job_id', name='password_reset_tokens_job_key'),
+        ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='CASCADE', name='password_reset_tokens_user_fkey'),
+        ForeignKeyConstraint(['job_id', 'user_id', 'purpose', 'created_at', 'expires_at'],
+                             ['public.password_recovery_jobs.' + field for field in ('id', 'user_id', 'purpose', 'created_at', 'expires_at')],
+                             ondelete='CASCADE', name='password_reset_tokens_job_context_fkey'),
+        Index('password_reset_tokens_user_idx', 'user_id', 'id', postgresql_where=text('((consumed_at IS NULL) AND (invalidated_at IS NULL))')),
+        Index('password_reset_tokens_expiry_idx', 'expires_at', 'id'),
+        Index('password_reset_tokens_retention_idx', text('LEAST(expires_at, consumed_at, invalidated_at)'), 'id'),
+        {'schema': 'public'},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    job_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    purpose: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'reset_link'::text"))
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    credential_binding: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    binding_key_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False)
+    expires_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False)
+    consumed_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+    invalidated_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
 
 
 class Users(Base):

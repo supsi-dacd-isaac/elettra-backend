@@ -16,6 +16,7 @@ from app.core.turnstile_config import TurnstileSettings
 from app.core.auth_counter_config import AuthCounterSettings
 from app.core.security_audit_config import SecurityAuditSettings
 from app.core.supervision_config import SupervisionSettings
+from app.core.password_recovery_config import PasswordRecoverySettings, RECOVERY_ENV_PATHS, consume_recovery_environment
 
 import logging
 
@@ -65,6 +66,7 @@ class Settings(BaseSettings):
     auth_counters: AuthCounterSettings = Field(default_factory=AuthCounterSettings)
     security_audit: Optional[SecurityAuditSettings] = None
     supervision: SupervisionSettings = Field(default_factory=SupervisionSettings)
+    password_recovery: PasswordRecoverySettings = Field(default_factory=PasswordRecoverySettings)
 
     # ---- CORS ----
     allowed_origins: List[str] = Field(
@@ -133,6 +135,7 @@ class Settings(BaseSettings):
           - nested "cors": { "origins": "a,b,c" }
         and normalize to list[str].
         """
+        values = consume_recovery_environment(values)
         # Consume dotenv's flat audit keys rather than retaining a plaintext
         # secret in model_extra (Settings otherwise accepts unknown fields).
         overrides = {}
@@ -289,6 +292,14 @@ def get_settings(*, strict_file: bool = False) -> Settings:
         if raw is not None:
             value = _as_csv_list(raw) if field_name == "allowed_hostnames" else raw
             _set_in_nested(cfg_dict, ["turnstile", field_name], value)
+
+    for env_key,path in RECOVERY_ENV_PATHS.items():
+        if env_key in os.environ:
+            raw=os.environ[env_key]
+            if path[-1] in {'encryption_keys','binding_keys'}:
+                try:raw=json.loads(raw) if raw.strip() else {}
+                except ValueError:raise ValueError('Recovery keyrings must be JSON objects') from None
+            _set_in_nested(cfg_dict,['password_recovery',*path],raw)
 
     for field_name in ('hash_key', 'hash_key_version', 'replica_id', 'storage_timeout_seconds'):
         env_key = f'AUDIT_{field_name.upper()}'

@@ -54,6 +54,8 @@ scripts/**
 !scripts/manage_supervisor.py
 !scripts/activate_session_auth.py
 !scripts/cleanup_supervision.py
+!scripts/password_recovery_worker.py
+!scripts/send_recovery_mail.py
 !db/
 db/**
 !db/migrations/
@@ -66,4 +68,5 @@ db/migrations/**
 ops/**
 !ops/revoke_restored_sessions.sql
 !db/migrations/016_global_supervisor_storage.sql
+!db/migrations/017_password_recovery.sql
 !ops/enforce_global_supervisors.sql

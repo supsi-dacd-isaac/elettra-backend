@@ -34,7 +34,7 @@ async def issue_login(db, user, request, *, audit, minutes, encode, captcha_veri
     return {'access_token': token, 'token_type': 'bearer'}
 
 
-async def revoke_sessions(db, user, request, audit, reason, *, only_session=None, actor=None):
+async def revoke_sessions(db, user, request, audit, reason, *, only_session=None, actor=None, anonymous=False):
     query = update(AuthSessions).where(AuthSessions.user_id == user.id, AuthSessions.ended_at.is_(None))
     if only_session is not None:
         query = query.where(AuthSessions.id == only_session)
@@ -48,7 +48,7 @@ async def revoke_sessions(db, user, request, audit, reason, *, only_session=None
     for sid in ids:
         await audit.activity(db, request, user, 'auth.logout' if reason == 'logout' else 'auth.session_revoked',
                              resource_type='auth_session', resource_id=sid,
-                             metadata={} if reason == 'logout' else {'reason': reason}, actor=actor)
+                             metadata={} if reason == 'logout' else {'reason': reason}, actor=actor, **({'anonymous':True} if anonymous else {}))
     return len(ids)
 
 

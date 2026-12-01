@@ -1,0 +1,63 @@
+"""Secret-bearing values stay in memory or fixed-size authenticated envelopes."""
+import hashlib
+import hmac
+import json
+import secrets
+from uuid import UUID
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from app.core.password_recovery_config import key_bytes
+
+
+class RecoveryError(Exception):
+    def __init__(self, code='password_reset_unavailable'):
+        self.code = code
+        super().__init__(code)
+
+
+def binding(user, settings, version):
+    if version not in settings.binding_keys:
+        raise RecoveryError()
+    values = ['elettra-password-recovery-binding-v1', str(user['id']), user['email'].strip().casefold(),
+              user['password_hash'], user['role'], str(user['company_id']) if user['company_id'] else None, user.get('recovery_generation', 0)]
+    return hmac.new(key_bytes(settings.binding_keys[version]), json.dumps(values, separators=(',', ':')).encode(), hashlib.sha256).hexdigest()
+
+
+def matches(user, payload, settings):
+    try:
+        return user is not None and str(user['id']) == payload['user_id'] and hmac.compare_digest(
+            binding(user, settings, payload['binding_key_version']), payload['binding'])
+    except (KeyError, TypeError, ValueError, RecoveryError):
+        return False
+
+
+def seal(payload, id, purpose, settings):
+    raw = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode()
+    if len(raw) > 4092:
+        raise RecoveryError()
+    version = settings.active_encryption_key
+    nonce = secrets.token_bytes(12)
+    plain = len(raw).to_bytes(4, 'big') + raw + secrets.token_bytes(4092-len(raw))
+    aad = f'elettra-recovery-v1:{id}:{purpose}'.encode()
+    return {'payload_ciphertext': AESGCM(key_bytes(settings.encryption_keys[version])).encrypt(nonce, plain, aad),
+            'payload_nonce': nonce, 'encryption_key_version': version}
+
+
+def unseal(row, settings):
+    try:
+        version = row['encryption_key_version']
+        aad = f'elettra-recovery-v1:{row["id"]}:{row["purpose"]}'.encode()
+        plain = AESGCM(key_bytes(settings.encryption_keys[version])).decrypt(row['payload_nonce'], row['payload_ciphertext'], aad)
+        length = int.from_bytes(plain[:4], 'big')
+        if len(plain) != 4096 or not 1 <= length <= 4092:
+            raise ValueError()
+        value = json.loads(plain[4:4+length])
+        if not isinstance(value, dict) or value.get('language') not in {'en','it','fr','de'}:
+            raise ValueError()
+        return value
+    except Exception:
+        raise RecoveryError() from None
+
+
+def token_digest(token):
+    return hashlib.sha256(token.encode('ascii')).digest()
