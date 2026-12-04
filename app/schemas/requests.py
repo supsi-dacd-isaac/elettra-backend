@@ -25,7 +25,7 @@ from app.services.runtime_release import (
 # "default" = standard ebus auxiliary (heat-pump based, fully electric)
 # "diesel"  = diesel-heating ebus-dh (heating shifted to diesel, cooling stays electric)
 AuxiliaryHeatingType = Literal["default", "diesel"]
-PredictionStackType = Literal["legacy", "vecto-g2", "vecto-g0-transfer"]
+PredictionStackType = Literal["legacy", "vecto-g2", "vecto-g3", "vecto-g0-transfer"]
 
 
 PositiveFiniteFloat = Annotated[

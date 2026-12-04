@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.10.0-rc.1] - 2026-12-04
+
+- Add the VECTO G3 consumption model with a common grade response, HBEFA-calibrated incremental rolling and a refitted residual forest. Existing model releases remain selectable.
+- Expose the active default model to clients. Apply `db/migrations/012_vecto_g3_prediction_stack.sql` before accepting G3 predictions.
+
 ## [1.9.0] - 2026-11-24
 
 - Add sequential vehicle-block planning and weekday-aware feasibility. Preserve service trips, empty transfers and intermediate depot stays in the saved programme.

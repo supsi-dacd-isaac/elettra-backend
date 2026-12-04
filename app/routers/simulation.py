@@ -381,6 +381,13 @@ async def list_charging_stop_candidates(
 # ---------------------------------------------------------------------------
 
 
+@router.get("/prediction-default")
+async def get_prediction_default(current_user: Users = Depends(get_current_user)) -> dict[str, str]:
+    """Identify the server default for new analyses and comparisons with saved runs."""
+    release = resolve_prediction_selection()
+    return {"prediction_stack": release.stack.value, "model_name": release.model_release}
+
+
 @router.post("/prediction-runs/", response_model=PredictionSubmitResponse)
 async def create_prediction_runs(
     request: PredictionRequest,

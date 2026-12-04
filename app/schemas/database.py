@@ -125,7 +125,7 @@ class PredictionRunsRead(BaseModel):
     bus_model_id: UUID
     yearly_analysis_id: Optional[UUID] = None
     model_name: str = Field(examples=["greybox_qrf_production_crps_optimized_3"])
-    prediction_stack: str = Field(examples=["legacy", "vecto-g2"])
+    prediction_stack: str = Field(examples=["vecto-g3", "vecto-g2", "legacy"])
     auxiliary_estimator_release: Optional[str] = None
     external_temp_celsius: Decimal = Field(examples=[15.0])
     auxiliary_heating_type: str = Field(examples=["default", "diesel"])

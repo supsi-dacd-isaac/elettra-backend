@@ -97,7 +97,7 @@ def build_vecto_auxiliary_binding(
 ) -> VectoAuxiliaryBinding:
     """Bind a VECTO stack to one bus/scenario, failing on implicit inputs."""
 
-    if stack_release.stack is PredictionStack.VECTO_G2:
+    if stack_release.stack.uses_vbz_auxiliary_contract:
         contract = VECTO_HVAC_ONLY
     elif stack_release.stack is PredictionStack.VECTO_G0_TRANSFER:
         contract = VECTO_COMPLETE

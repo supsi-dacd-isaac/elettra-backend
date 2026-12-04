@@ -475,7 +475,7 @@ class PredictionRuns(Base):
     __tablename__ = 'prediction_runs'
     __table_args__ = (
         CheckConstraint(
-            "prediction_stack IN ('legacy', 'vecto-g2', 'vecto-g0-transfer')",
+            "prediction_stack IN ('legacy', 'vecto-g2', 'vecto-g3', 'vecto-g0-transfer')",
             name='prediction_runs_prediction_stack_check',
         ),
         ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='SET NULL', name='prediction_runs_user_id_fkey'),

@@ -228,6 +228,30 @@ def test_registry_resolves_model_and_stack_as_one_pair(monkeypatch):
         resolve_prediction_selection(prediction_stack="vecto-g2", model_name="legacy-release")
 
 
+@pytest.mark.asyncio
+async def test_g3_default_preserves_explicit_g2_and_exposes_the_exact_release(monkeypatch):
+    from app.routers.simulation import get_prediction_default
+
+    _registry(monkeypatch)
+    monkeypatch.setenv("VECTO_G3_CONSUMPTION_MODEL_RELEASE", "g3-rolling-refit")
+    monkeypatch.setenv("DEFAULT_PREDICTION_STACK", "vecto-g3")
+    assert await get_prediction_default(current_user=None) == {
+        "prediction_stack": "vecto-g3", "model_name": "g3-rolling-refit"
+    }
+    assert PredictionParams(external_temp_celsius=10).model_name == "g3-rolling-refit"
+    assert PredictionParams(external_temp_celsius=10, prediction_stack="vecto-g2").model_name == "g2-release"
+    with pytest.raises(ValidationError, match="different"):
+        PredictionParams(external_temp_celsius=10, prediction_stack="vecto-g3", model_name="g2-release")
+    g3 = resolve_prediction_selection()
+    assert g3.metadata()["auxiliary_contract"] == "vecto-hvac-only"
+    contract = {**_stack_contract("vecto-g2"), "stack": "vecto-g3"}
+    validate_model_stack_contract(g3, {
+        "prediction_stack_contract": contract,
+        "auxiliary_estimator": _auxiliary_estimator("vecto-g2"),
+        "passenger_prior": PASSENGER_PRIOR,
+    })
+
+
 def test_experimental_stack_is_explicitly_gated_and_never_default(monkeypatch):
     _registry(monkeypatch)
     with pytest.raises(RuntimeReleaseConfigurationError, match="experimental"):
