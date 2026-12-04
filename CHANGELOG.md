@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.10.0] - 2026-12-04
+
+- Promote the VECTO G3 consumption stack with common grade response, recalibrated incremental rolling and refitted residual forest. Clients can query the active default and retain historical model provenance.
+- Validate saved annual weather partitions across KMeans refits. Apply migration 012 before selecting G3 for new predictions. Pair with frontend 1.5.0.
+
 ## [1.10.0-rc.2] - 2026-12-04
 
 - Reproduce saved one-dimensional weather clusters for annual copies when a fresh KMeans fit selects a different solution. Verify all day counts, temperatures and nearest-centroid boundaries before using the saved partition.
