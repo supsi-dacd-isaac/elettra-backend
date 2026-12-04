@@ -19,6 +19,33 @@ from simulation.energy_analysis import replay_profile, simulate_plan_coverage
 from simulation.optimization_model import BusData, TripData, OptimizationConfig, _prepare_arrays
 
 
+def test_replay_stored_weather_memberships_when_kmeans_refits_another_solution():
+    # This distribution has multiple valid local solutions. Both historical
+    # partitions below are unique once the reported class counts are known.
+    daily = np.random.default_rng(42).permutation(np.repeat([0., 4., 5., 9.], [92, 91, 91, 91]))
+    dates = [(datetime(2025, 1, 1) + timedelta(days=i)).date().isoformat() for i in range(365)]
+    payload = {'temperature_c': np.repeat(daily, 24), 'time_utc': np.repeat(dates, 24)}
+    for cut in [0., 5.]:
+        masks = (daily <= cut, daily > cut)
+        scenarios = [{'temperature': round(float(daily[mask].mean()), 1),
+                      'occurrences': int(mask.sum())} for mask in masks]
+        calendar = cluster_calendar(payload, scenarios[::-1])
+        for scenario, mask in zip(scenarios, masks):
+            assert calendar[scenario['temperature']] == [day for day, ok in zip(dates, mask) if ok]
+
+    # A cut inside the repeated 4°C days has the right averages and counts,
+    # but the saved aggregates cannot identify which individual days belonged.
+    ordered = np.sort(daily)
+    groups = (ordered[:100], ordered[100:])
+    ambiguous = [{'temperature': round(float(g.mean()), 1), 'occurrences': len(g)} for g in groups]
+    with pytest.raises(ValueError, match='membership'):
+        cluster_calendar(payload, ambiguous)
+    with pytest.raises(ValueError, match='temperature'):
+        cluster_calendar(payload, [{**scenarios[0], 'temperature': -20.}, scenarios[1]])
+    with pytest.raises(ValueError, match='occurrence'):
+        cluster_calendar(payload, [{**scenarios[0], 'occurrences': 1}, scenarios[1]])
+
+
 @pytest.mark.parametrize('temperature,expected', [(-30,50),(10,50),(13.5,425),(17,800),(21,900),(25,1000),(45,1000)])
 def test_one_ghi_for_temperature(temperature, expected):
     assert feasibility_ghi(temperature) == expected

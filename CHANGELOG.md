@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.10.0-rc.2] - 2026-12-04
+
+- Reproduce saved one-dimensional weather clusters for annual copies when a fresh KMeans fit selects a different solution. Verify all day counts, temperatures and nearest-centroid boundaries before using the saved partition.
+
 ## [1.10.0-rc.1] - 2026-12-04
 
 - Add the VECTO G3 consumption model with a common grade response, HBEFA-calibrated incremental rolling and a refitted residual forest. Existing model releases remain selectable.
