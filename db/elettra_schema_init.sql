@@ -777,7 +777,7 @@ ALTER TABLE ONLY public.prediction_runs
     ADD CONSTRAINT prediction_runs_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY public.prediction_runs
-    ADD CONSTRAINT prediction_runs_prediction_stack_check CHECK ((prediction_stack = ANY (ARRAY['legacy'::text, 'vecto-g2'::text, 'vecto-g0-transfer'::text])));
+    ADD CONSTRAINT prediction_runs_prediction_stack_check CHECK ((prediction_stack = ANY (ARRAY['legacy'::text, 'vecto-g2'::text, 'vecto-g3'::text, 'vecto-g0-transfer'::text])));
 
 
 --

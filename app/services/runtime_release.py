@@ -50,7 +50,12 @@ DATA_DRIVEN_AUXILIARY_LOOKUP_SHA256 = (
 class PredictionStack(str, Enum):
     LEGACY = "legacy"
     VECTO_G2 = "vecto-g2"
+    VECTO_G3 = "vecto-g3"
     VECTO_G0_TRANSFER = "vecto-g0-transfer"
+
+    @property
+    def uses_vbz_auxiliary_contract(self) -> bool:
+        return self in (PredictionStack.VECTO_G2, PredictionStack.VECTO_G3)
 
 
 class RuntimeReleaseConfigurationError(RuntimeError):
@@ -146,7 +151,7 @@ class PredictionStackRelease:
                 {
                     "auxiliary_contract": (
                         "vecto-hvac-only"
-                        if self.stack is PredictionStack.VECTO_G2
+                        if self.stack.uses_vbz_auxiliary_contract
                         else "vecto-complete"
                     ),
                     "vecto_template_release": VECTO_TEMPLATE_RELEASE,
@@ -234,6 +239,10 @@ def _build_prediction_registry(
             "VECTO_G2_CONSUMPTION_MODEL_RELEASE",
             _optional_env("VECTO_G2_CONSUMPTION_MODEL_RELEASE"),
         ),
+        PredictionStack.VECTO_G3: _validate_identifier(
+            "VECTO_G3_CONSUMPTION_MODEL_RELEASE",
+            _optional_env("VECTO_G3_CONSUMPTION_MODEL_RELEASE"),
+        ),
         PredictionStack.VECTO_G0_TRANSFER: _validate_identifier(
             "VECTO_G0_TRANSFER_MODEL_RELEASE",
             _optional_env("VECTO_G0_TRANSFER_MODEL_RELEASE"),
@@ -272,7 +281,7 @@ def _build_prediction_registry(
         default_stack = PredictionStack(default_raw or PredictionStack.LEGACY.value)
     except ValueError as exc:
         raise RuntimeReleaseConfigurationError(
-            "DEFAULT_PREDICTION_STACK must be legacy, vecto-g2 or vecto-g0-transfer"
+            "DEFAULT_PREDICTION_STACK must be legacy, vecto-g2, vecto-g3 or vecto-g0-transfer"
         ) from exc
     if default_stack is PredictionStack.VECTO_G0_TRANSFER:
         raise RuntimeReleaseConfigurationError(
@@ -288,14 +297,15 @@ def _build_prediction_registry(
             deployment_tier="production",
         )
     }
-    if names[PredictionStack.VECTO_G2] is not None:
-        registry[PredictionStack.VECTO_G2] = PredictionStackRelease(
-            stack=PredictionStack.VECTO_G2,
-            model_release=str(names[PredictionStack.VECTO_G2]),
-            auxiliary_estimator=VECTO_HVAC_AUXILIARY_ESTIMATOR,
-            fixed_auxiliary_owner="model",
-            deployment_tier="production",
-        )
+    for stack in (PredictionStack.VECTO_G2, PredictionStack.VECTO_G3):
+        if names[stack] is not None:
+            registry[stack] = PredictionStackRelease(
+                stack=stack,
+                model_release=str(names[stack]),
+                auxiliary_estimator=VECTO_HVAC_AUXILIARY_ESTIMATOR,
+                fixed_auxiliary_owner="model",
+                deployment_tier="production",
+            )
     if names[PredictionStack.VECTO_G0_TRANSFER] is not None:
         registry[PredictionStack.VECTO_G0_TRANSFER] = PredictionStackRelease(
             stack=PredictionStack.VECTO_G0_TRANSFER,
@@ -529,7 +539,7 @@ def validate_model_stack_contract(
         else release.auxiliary_estimator
     )
     training_comfort_policy: Mapping[str, object] | None = None
-    if release.stack is PredictionStack.VECTO_G2:
+    if release.stack.uses_vbz_auxiliary_contract:
         candidate = contract.get("training_auxiliary_estimator")
         if (
             not isinstance(candidate, str)
@@ -537,7 +547,7 @@ def validate_model_stack_contract(
             or candidate == release.auxiliary_estimator
         ):
             raise RuntimeReleaseConfigurationError(
-                "vecto-g2 requires a distinct, versioned training auxiliary estimator"
+                f"{release.stack.value} requires a distinct, versioned training auxiliary estimator"
             )
         expected_training = candidate
         training_comfort_policy = contract.get("training_comfort_policy")
@@ -557,7 +567,7 @@ def validate_model_stack_contract(
             or training_comfort_policy.get("scope") != "training-only"
         ):
             raise RuntimeReleaseConfigurationError(
-                "vecto-g2 requires an immutable training-only comfort policy"
+                f"{release.stack.value} requires an immutable training-only comfort policy"
             )
     expected = {
         "stack": release.stack.value,
@@ -566,7 +576,7 @@ def validate_model_stack_contract(
         "inference_auxiliary_estimator": release.auxiliary_estimator,
         "fixed_auxiliary_owner": release.fixed_auxiliary_owner,
     }
-    if release.stack is PredictionStack.VECTO_G2:
+    if release.stack.uses_vbz_auxiliary_contract:
         expected.update(
             {
                 "auxiliary_contract": "vecto-hvac-only",
@@ -618,7 +628,7 @@ def validate_model_stack_contract(
             "vecto_template_release": VECTO_TEMPLATE_RELEASE,
             "vecto_template_sha256": template_release_sha256(),
         }
-        if release.stack is PredictionStack.VECTO_G2:
+        if release.stack.uses_vbz_auxiliary_contract:
             expected_auxiliary.update(
                 {
                     "transfer_policy": VECTO_G2_TRANSFER_POLICY,
@@ -634,7 +644,7 @@ def validate_model_stack_contract(
                 f"Model {release.model_release!r} has an incompatible "
                 "auxiliary_estimator declaration"
             )
-    if release.stack is PredictionStack.VECTO_G2:
+    if release.stack.uses_vbz_auxiliary_contract:
         validate_g2_passenger_prior(metadata)
 
 

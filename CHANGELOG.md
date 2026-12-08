@@ -9,6 +9,20 @@
 - Include reviewed operational tools in runtime images and exclude unlisted local configuration/development files from their Docker build context.
 - Upgrade existing 1.9.0 databases with migrations 012–015, configure separate JWT/audit/CAPTCHA credentials, and perform the coordinated session-auth cutover. Pair with the frontend's combined CAPTCHA/supervision release; versions and deployment follow the reviewed rollout runbook.
 
+## [1.10.0] - 2026-12-04
+
+- Promote the VECTO G3 consumption stack with common grade response, recalibrated incremental rolling and refitted residual forest. Clients can query the active default and retain historical model provenance.
+- Validate saved annual weather partitions across KMeans refits. Apply migration 012 before selecting G3 for new predictions. Pair with frontend 1.5.0.
+
+## [1.10.0-rc.2] - 2026-12-04
+
+- Reproduce saved one-dimensional weather clusters for annual copies when a fresh KMeans fit selects a different solution. Verify all day counts, temperatures and nearest-centroid boundaries before using the saved partition.
+
+## [1.10.0-rc.1] - 2026-12-04
+
+- Add the VECTO G3 consumption model with a common grade response, HBEFA-calibrated incremental rolling and a refitted residual forest. Existing model releases remain selectable.
+- Expose the active default model to clients. Apply `db/migrations/012_vecto_g3_prediction_stack.sql` before accepting G3 predictions.
+
 ## [1.9.0] - 2026-11-24
 
 - Add sequential vehicle-block planning and weekday-aware feasibility. Preserve service trips, empty transfers and intermediate depot stays in the saved programme.

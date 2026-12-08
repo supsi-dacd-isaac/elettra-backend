@@ -541,7 +541,10 @@ class ConsumptionPredictor:
         # If this is a greybox model and we have parameters, compute and attach
         # battery-size sensitivities per trip. The sensitivity expresses how
         # much the mechanical energy changes (kWh) per 1 kWh change in
-        # battery capacity, under the greybox model.
+        # battery capacity, under the greybox model. For G3, capacity changes
+        # actual and reference curb mass equally, so incremental rolling on
+        # their difference contributes zero to this derivative. The VBZ
+        # coefficients in greybox_params give the remaining sensitivity.
         greybox_params = None
         if self.is_greybox and isinstance(self.metadata, dict):
             greybox_params = self.metadata.get("greybox_params")

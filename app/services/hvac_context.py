@@ -62,16 +62,32 @@ def cluster_calendar(payload, scenarios, start_time='05:00', end_time='24:00'):
     order = np.argsort(model.cluster_centers_.ravel())
     sorted_scenarios = sorted(scenarios, key=lambda s: float(s['temperature']))
     dates = [t[:10] for t in payload['time_utc'][::24]]
-    result = {}
-    for scenario, cluster in zip(sorted_scenarios, order, strict=True):
-        temperature = float(scenario['temperature'])
-        indexes = np.flatnonzero(model.labels_ == cluster)
-        if abs(float(model.cluster_centers_[cluster, 0]) - temperature) > .055:
+    centers = np.array([float(s['temperature']) for s in sorted_scenarios])
+    counts = np.array([int(s['occurrences']) for s in sorted_scenarios])
+    if (not np.isfinite(centers).all() or len(np.unique(centers)) != k
+            or (counts <= 0).any() or counts.sum() != len(daily)
+            or any(count != float(s['occurrences']) for count, s in zip(counts, sorted_scenarios))):
+        raise ValueError('Invalid stored HVAC temperature scenarios or occurrence counts')
+
+    members = [np.flatnonzero(model.labels_ == cluster) for cluster in order]
+    # The public weather API rounds centroids to hundredths, then the UI to tenths.
+    rounding_tolerance = .055 + 1.e-12
+    if (any(len(group) != count for group, count in zip(members, counts))
+            or np.any(np.abs(model.cluster_centers_[order, 0] - centers) > rounding_tolerance)):
+        # A refit can select another local minimum. One-dimensional KMeans clusters
+        # are contiguous in temperature order, so the saved counts uniquely locate
+        # their boundaries provided equal temperatures never straddle a boundary.
+        members = np.split(np.argsort(daily, kind='stable'), np.cumsum(counts)[:-1])
+        actual_centers = np.array([daily[group].mean() for group in members])
+        if np.any(np.abs(actual_centers - centers) > rounding_tolerance):
             raise ValueError('HVAC scenario temperature does not match the saved weather clustering')
-        if int(scenario['occurrences']) != len(indexes):
-            raise ValueError('HVAC scenario occurrences do not match weather cluster membership')
-        result[temperature] = [dates[i] for i in indexes]
-    return result
+        for i in range(k - 1):
+            lower, upper = daily[members[i][-1]], daily[members[i + 1][0]]
+            midpoint = (actual_centers[i] + actual_centers[i + 1]) / 2
+            if lower >= upper or lower > midpoint + 1.e-10 or upper < midpoint - 1.e-10:
+                raise ValueError('HVAC scenario occurrences do not match weather cluster membership')
+    return {float(center): [dates[i] for i in np.sort(group)]
+            for center, group in zip(centers, members)}
 
 
 async def capture_weather(db, analysis):

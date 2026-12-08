@@ -10,6 +10,7 @@ from typing import Any
 
 import joblib
 import numpy as np
+from quantile_forest import RandomForestQuantileRegressor
 
 from elettra_core import (
     FEATURE_CONTRACT_VERSION,
@@ -29,6 +30,7 @@ from simulation.consumption_prediction import (
     _register_legacy_pickle_symbols,
     validate_model_feature_contract,
 )
+from simulation.g3_model import CommonGradeGreyBox, CommonGradeHybridGreyboxQRF
 from simulation.minio_utils import build_model_path, get_minio_client
 
 from app.services.runtime_release import (
@@ -310,7 +312,12 @@ def _validate_loaded_model_artifact(
         "qrf_reference_occupancy_percent",
         None,
     )
-    if stack_release.stack is PredictionStack.VECTO_G2:
+    is_g3 = stack_release.stack is PredictionStack.VECTO_G3
+    if is_g3 and not isinstance(model, CommonGradeHybridGreyboxQRF):
+        raise ModelReleaseValidationError(
+            "vecto-g3 requires the common-grade hybrid model artifact"
+        )
+    if stack_release.stack.uses_vbz_auxiliary_contract:
         prior = validate_g2_passenger_prior(metadata)
         declared_reference_occupancy = float(
             prior["qrf_reference_occupancy_percent"]
@@ -322,18 +329,21 @@ def _validate_loaded_model_artifact(
             or GREYBOX_PRED_FEATURE not in model.selected_features
         ):
             raise ModelReleaseValidationError(
-                "G2 artifact QRF reference occupancy does not match metadata"
+                f"{stack_release.stack.value} artifact QRF reference occupancy "
+                "does not match metadata"
             )
     elif artifact_reference_occupancy is not None:
         raise ModelReleaseValidationError(
-            "Only vecto-g2 artifacts may declare QRF reference occupancy"
+            "Only vecto-g2 and vecto-g3 artifacts may declare QRF reference occupancy"
         )
-    expected_greybox_type = (
-        CappedRegenAffineGreyBox
-        if stack_release.stack is PredictionStack.VECTO_G2
-        else LinearGreyBox
-    )
-    if not isinstance(model.greybox, expected_greybox_type):
+    expected_greybox_type = {
+        PredictionStack.VECTO_G2: CappedRegenAffineGreyBox,
+        PredictionStack.VECTO_G3: CommonGradeGreyBox,
+        PredictionStack.VECTO_G0_TRANSFER: LinearGreyBox,
+    }[stack_release.stack]
+    if not isinstance(model.greybox, expected_greybox_type) or (
+        not is_g3 and isinstance(model.greybox, CommonGradeGreyBox)
+    ):
         raise ModelReleaseValidationError(
             f"Stack {stack_release.stack.value!r} contains the wrong grey-box class"
         )
@@ -362,6 +372,10 @@ def _validate_loaded_model_artifact(
         raise ModelReleaseValidationError(
             "Model metadata greybox_params do not exactly match the fitted artifact"
         )
+    if is_g3 and artifact_greybox_params["alpha_roll_incremental"] < 0:
+        raise ModelReleaseValidationError(
+            "vecto-g3 incremental rolling coefficient must be non-negative"
+        )
     if list(model.selected_features) != selected_features:
         raise ModelReleaseValidationError(
             "Model artifact selected_features do not match metadata"
@@ -382,6 +396,15 @@ def _validate_loaded_model_artifact(
         raise ModelReleaseValidationError(
             "Model artifact contains an unfitted or incompatible QRF estimator "
             "or feature order"
+        )
+    if is_g3 and (
+        not isinstance(model.qrf, RandomForestQuantileRegressor)
+        or len(qrf_estimators) != 450
+        or model.qrf.n_estimators != len(qrf_estimators)
+        or model.qrf.max_samples_leaf != 1
+    ):
+        raise ModelReleaseValidationError(
+            "vecto-g3 requires the fitted 450-tree QRF with one sample per leaf"
         )
 
 
