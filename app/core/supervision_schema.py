@@ -1,4 +1,4 @@
-"""Read-only preflight for 013–016, optional 017 and effective runtime grants."""
+"""Read-only preflight for 013–016, optional 017/018 and effective runtime grants."""
 
 import json
 import re
@@ -10,14 +10,16 @@ from sqlalchemy.schema import CreateIndex
 
 from app.models import AuditEvents, AuthSessions, SupervisionState, PredictionRuns, OptimizationRuns, YearlyAnalysis, Users, SupervisionAgencyProvenance
 from app.core.supervision_definitions import GUARD_FUNCTION_BODIES, LEGACY_AUDIT_ACTIONS, LEGACY_SECURITY_ACTIONS, sql_text_array
+from app.core.email_verification_definitions import VERIFICATION_TABLE_NAMES
+from app.core.email_verification_storage import VERIFICATION_CATALOG_SQL, verification_schema_problems
 from app.core.password_recovery_definitions import RECOVERY_TABLE_NAMES
 from app.core.password_recovery_storage import RECOVERY_CATALOG_SQL, recovery_schema_problems
 
 
-MIGRATION = "db/migrations/013_supervision_schema.sql, 014_simulation_audit_operation.sql, 015_supervision_history_floors.sql and 016_global_supervisor_storage.sql; 017_password_recovery.sql for installed/enabled recovery"
+MIGRATION = "db/migrations/013_supervision_schema.sql, 014_simulation_audit_operation.sql, 015_supervision_history_floors.sql and 016_global_supervisor_storage.sql; 017_password_recovery.sql for installed/enabled recovery; 018_email_verification.sql for installed/enabled email verification"
 NEW_TABLES = (SupervisionState.__table__, AuthSessions.__table__, AuditEvents.__table__, SupervisionAgencyProvenance.__table__)
 WORK_TABLES = (PredictionRuns.__table__, OptimizationRuns.__table__, YearlyAnalysis.__table__)
-TABLE_NAMES = [table.name for table in (*NEW_TABLES, *WORK_TABLES)] + ["users", *RECOVERY_TABLE_NAMES]
+TABLE_NAMES = [table.name for table in (*NEW_TABLES, *WORK_TABLES)] + ["users", *RECOVERY_TABLE_NAMES, *VERIFICATION_TABLE_NAMES]
 TRIGGERS = {
     'supervision_agency_provenance': ('agency_provenance_immutable', 'reject_agency_provenance_change'),
     "audit_events": ("audit_events_immutable", "reject_audit_event_update"),
@@ -100,6 +102,9 @@ SELECT jsonb_build_object(
     'state_column_update', has_any_column_privilege(current_user, to_regclass('public.supervision_state'), 'UPDATE')),
   'recovery', (
 """ + RECOVERY_CATALOG_SQL + """
+  ),
+  'verification', (
+""" + VERIFICATION_CATALOG_SQL + """
   )
 )
 """)
@@ -114,7 +119,7 @@ def _normalize(expression) -> str:
     return re.sub(r'[\s()"]', '', value)
 
 
-def schema_problems(catalog: dict, *, runtime_writer: bool = True, password_recovery_enabled: bool = False) -> list[str]:
+def schema_problems(catalog: dict, *, runtime_writer: bool = True, password_recovery_enabled: bool = False, email_verification_enabled: bool = False) -> list[str]:
     """Compare types, defaults, checks, indexes, guards and effective privileges."""
     problems = []
     dialect = postgresql.dialect()
@@ -200,6 +205,7 @@ def schema_problems(catalog: dict, *, runtime_writer: bool = True, password_reco
             problems.append(f"unprivileged group {name}")
     problems += recovery_schema_problems(catalog, enabled=password_recovery_enabled,
                                         principal='api' if runtime_writer and password_recovery_enabled else None)
+    problems += verification_schema_problems(catalog, enabled=email_verification_enabled, principal='api' if email_verification_enabled and runtime_writer else None)
     if not runtime_writer:
         return problems
     permissions = catalog.get('permissions') or {}
@@ -217,12 +223,12 @@ def schema_problems(catalog: dict, *, runtime_writer: bool = True, password_reco
     return problems
 
 
-async def _validate_supervision_schema(session, *, runtime_writer: bool, password_recovery_enabled: bool = False) -> None:
+async def _validate_supervision_schema(session, *, runtime_writer: bool, password_recovery_enabled: bool = False, email_verification_enabled: bool = False) -> None:
     try:
         catalog = (await session.execute(_CATALOG, {'tables': TABLE_NAMES})).scalar_one()
         if isinstance(catalog, str):
             catalog = json.loads(catalog)
-        problems = schema_problems(catalog, runtime_writer=runtime_writer, password_recovery_enabled=password_recovery_enabled)
+        problems = schema_problems(catalog, runtime_writer=runtime_writer, password_recovery_enabled=password_recovery_enabled, email_verification_enabled=email_verification_enabled)
         if not problems:
             state = (await session.execute(text(
                 "SELECT schema_version FROM public.supervision_state WHERE id = true"
@@ -238,9 +244,9 @@ async def _validate_supervision_schema(session, *, runtime_writer: bool, passwor
         )
 
 
-async def validate_supervision_schema(session, *, password_recovery_enabled: bool = False) -> None:
+async def validate_supervision_schema(session, *, password_recovery_enabled: bool = False, email_verification_enabled: bool = False) -> None:
     """Application preflight always enforces restricted effective privileges."""
-    await _validate_supervision_schema(session, runtime_writer=True, password_recovery_enabled=password_recovery_enabled)
+    await _validate_supervision_schema(session, runtime_writer=True, password_recovery_enabled=password_recovery_enabled, email_verification_enabled=email_verification_enabled)
 
 
 async def validate_supervision_storage(session) -> None:

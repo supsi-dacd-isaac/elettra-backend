@@ -14,6 +14,13 @@ from app.core.supervision_definitions import (
 )
 from app.core.password_recovery_definitions import TOKEN_CHECKS, JOB_CHECKS
 
+from app.core.email_verification_definitions import (
+    EMAIL_VERIFICATION_ACCOUNTS_CHECKS,
+    EMAIL_VERIFICATION_REQUESTS_CHECKS,
+    EMAIL_VERIFICATION_JOBS_CHECKS,
+    EMAIL_VERIFICATION_TOKENS_CHECKS,
+)
+
 class Base(DeclarativeBase):
     pass
 
@@ -966,3 +973,112 @@ class BusesLcaData(Base):
     geography: Mapped[Optional[str]] = mapped_column(VARCHAR)
     passenger_capacity: Mapped[Optional[decimal.Decimal]] = mapped_column(Numeric)
     active: Mapped[bool] = mapped_column(Boolean, nullable=False)
+
+
+# Email verification is optional storage until its public flow is implemented.
+class EmailVerificationAccounts(Base):
+    __tablename__ = 'email_verification_accounts'
+    __table_args__ = (
+        *[CheckConstraint(value, name=name) for name, value in EMAIL_VERIFICATION_ACCOUNTS_CHECKS.items()],
+        PrimaryKeyConstraint('user_id', name='email_verification_accounts_pkey'),
+        ForeignKeyConstraint(['user_id'], ['users.id'], ondelete="CASCADE", name='email_verification_accounts_fkey_0'),
+        {"schema": "public"},
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False, primary_key=True)
+    email: Mapped[str] = mapped_column(Text, nullable=False)
+    state: Mapped[str] = mapped_column(Text, nullable=False)
+    verified_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True), nullable=True)
+    recorded_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('clock_timestamp()'))
+
+
+class EmailVerificationRequests(Base):
+    __tablename__ = 'email_verification_requests'
+    __table_args__ = (
+        *[CheckConstraint(value, name=name) for name, value in EMAIL_VERIFICATION_REQUESTS_CHECKS.items()],
+        PrimaryKeyConstraint('id', name='email_verification_requests_pkey'),
+        ForeignKeyConstraint(['user_id'], ['users.id'], ondelete="CASCADE", name='email_verification_requests_fkey_0'),
+        ForeignKeyConstraint(['inviter_id'], ['users.id'], ondelete="CASCADE", name='email_verification_requests_fkey_1'),
+        ForeignKeyConstraint(['agency_id'], ['gtfs_agencies.id'], ondelete="CASCADE", name='email_verification_requests_fkey_2'),
+        UniqueConstraint('id','purpose','created_at','expires_at', name='email_verification_requests_unique_0'),
+        Index('email_verification_requests_email_idx', 'email_hash','id'),
+        Index('email_verification_requests_expiry_idx', 'expires_at','id'),
+        Index('email_verification_requests_retention_idx', text('LEAST(expires_at, consumed_at, invalidated_at)'), 'id'),
+        {"schema": "public"},
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False, primary_key=True, server_default=text('gen_random_uuid()'))
+    purpose: Mapped[str] = mapped_column(Text, nullable=False)
+    user_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid, nullable=True)
+    inviter_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid, nullable=True)
+    agency_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid, nullable=True)
+    requested_role: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    email_hash: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    credential_binding: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    binding_key_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    payload_ciphertext: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    payload_nonce: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    encryption_key_version: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('clock_timestamp()'))
+    expires_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False)
+    consumed_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True), nullable=True)
+    invalidated_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True), nullable=True)
+
+
+class EmailVerificationJobs(Base):
+    __tablename__ = 'email_verification_jobs'
+    __table_args__ = (
+        *[CheckConstraint(value, name=name) for name, value in EMAIL_VERIFICATION_JOBS_CHECKS.items()],
+        PrimaryKeyConstraint('id', name='email_verification_jobs_pkey'),
+        ForeignKeyConstraint(['request_id', 'purpose', 'request_created_at', 'expires_at'], ['public.email_verification_requests.id', 'public.email_verification_requests.purpose', 'public.email_verification_requests.created_at', 'public.email_verification_requests.expires_at'], ondelete="CASCADE", name='email_verification_jobs_fkey_0'),
+        UniqueConstraint('id','request_id','purpose','created_at','expires_at','delivery_kind', name='email_verification_jobs_unique_0'),
+        Index('email_verification_jobs_ready_idx', 'state','next_attempt_at','id'),
+        Index('email_verification_jobs_expiry_idx', 'expires_at','id'),
+        Index('email_verification_jobs_retention_idx', text('LEAST(expires_at, completed_at)'), 'id'),
+        Index('email_verification_jobs_lease_idx', 'lease_expires_at','id'),
+        Index('email_verification_jobs_request_idx', 'request_id','id'),
+        {"schema": "public"},
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False, primary_key=True, server_default=text('gen_random_uuid()'))
+    request_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid, nullable=True)
+    purpose: Mapped[str] = mapped_column(Text, nullable=False)
+    delivery_kind: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'verification_link'::text"))
+    request_created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False)
+    state: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'queued'::text"))
+    payload_ciphertext: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    payload_nonce: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    encryption_key_version: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text('0'))
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('clock_timestamp()'))
+    expires_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False)
+    next_attempt_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('clock_timestamp()'))
+    prepared_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True), nullable=True)
+    lease_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid, nullable=True)
+    lease_started_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True), nullable=True)
+    lease_expires_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True), nullable=True)
+    completed_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True), nullable=True)
+
+
+class EmailVerificationTokens(Base):
+    __tablename__ = 'email_verification_tokens'
+    __table_args__ = (
+        *[CheckConstraint(value, name=name) for name, value in EMAIL_VERIFICATION_TOKENS_CHECKS.items()],
+        PrimaryKeyConstraint('id', name='email_verification_tokens_pkey'),
+        ForeignKeyConstraint(['job_id', 'request_id', 'purpose', 'created_at', 'expires_at', 'delivery_kind'], ['public.email_verification_jobs.id', 'public.email_verification_jobs.request_id', 'public.email_verification_jobs.purpose', 'public.email_verification_jobs.created_at', 'public.email_verification_jobs.expires_at', 'public.email_verification_jobs.delivery_kind'], ondelete="CASCADE", name='email_verification_tokens_fkey_0'),
+        UniqueConstraint('token_hash', name='email_verification_tokens_unique_0'),
+        UniqueConstraint('job_id', name='email_verification_tokens_unique_1'),
+        Index('email_verification_tokens_request_idx', 'request_id','id'),
+        Index('email_verification_tokens_expiry_idx', 'expires_at','id'),
+        Index('email_verification_tokens_retention_idx', text('LEAST(expires_at, consumed_at, invalidated_at)'), 'id'),
+        {"schema": "public"},
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False, primary_key=True, server_default=text('gen_random_uuid()'))
+    request_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    job_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    purpose: Mapped[str] = mapped_column(Text, nullable=False)
+    delivery_kind: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'verification_link'::text"))
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    credential_binding: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    binding_key_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False)
+    expires_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False)
+    consumed_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True), nullable=True)
+    invalidated_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True), nullable=True)

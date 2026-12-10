@@ -167,9 +167,11 @@ paired frontend are implemented. See the [verification guide](docs/password-reco
 and [later rollout sequence](docs/password-recovery-rollout.md).
 
 The [email verification contract](docs/email-verification-contract.md) defines
-the next, documentation-only step: mailbox proof before completing new public
-registrations, explicit compatibility for existing accounts, and separate
-verification/recovery authority. It is not implemented or activated yet.
+mailbox proof before completing new public registrations, explicit compatibility
+for existing accounts, and separate verification/recovery authority. The
+[optional storage foundations](docs/email-verification-storage.md) add migration
+018, ORM, restricted groups and read-only startup/readiness checks. Public flows,
+mail delivery and activation remain later steps; registration is unchanged.
 
 The [supervision and activity audit contract](docs/supervision-contract.md)
 defines the planned global read-only supervisor, session lifecycle, event

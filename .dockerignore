@@ -71,3 +71,5 @@ ops/**
 !db/migrations/017_password_recovery.sql
 !ops/enforce_global_supervisors.sql
 !db/migrations/012_vecto_g3_prediction_stack.sql
+
+!db/migrations/018_email_verification.sql

@@ -1,9 +1,10 @@
 # Email verification contract (step 1)
 
 Status: implementation contract, recorded on 2026-12-10 on the paired
-`feat/email-verification` branches. This step changes documentation only.
-No verification endpoint, schema migration, worker change, activation or
-deployment is implemented by this commit. Existing registration, login,
+`feat/email-verification` branches. Step 1 defined this contract; step 2 adds the
+[optional storage foundations](email-verification-storage.md), migration 018,
+ORM/grants and read-only preflight checks. No verification endpoint, mail-worker
+change, activation or deployment is implemented yet. Existing registration, login,
 [password recovery](password-recovery-contract.md) and supervisor behavior are
 unchanged until the later implementation steps are complete.
 
@@ -29,7 +30,8 @@ changes an existing affiliation or creates a global analyst.
 | `email_change_pending` | A proposed new address attached to an existing active account | The current address and account remain active until confirmation |
 | `expired` / `consumed` / `invalidated` | Terminal registration/proof states, not new user roles | No authority to activate or alter an account |
 
-These are logical states; step 2 will define their SQL representation. In
+These are logical states; [step 2 storage](email-verification-storage.md) defines
+their initial SQL representation. In
 particular, a pending public registration must not create a usable user, reserve
 an email permanently, own resources or issue a session. Successful confirmation
 creates the real user and marks the current email verified in one transaction.
@@ -75,7 +77,7 @@ The email must explain that an unsolicited request can be ignored.
 
 ## Target public API
 
-These contracts describe future behavior, not endpoints available in step 1.
+These contracts describe future behavior, not endpoints implemented by the storage step.
 All request models forbid extra fields, bound body/field sizes and redact secret
 validation inputs. Language is `en`, `de`, `fr` or `it`, defaulting to `en`.
 Public operations do not use an attached bearer credential to choose the target.
@@ -276,7 +278,7 @@ business rows, running jobs, legacy access and supervisor restrictions.
 
 | Step | Scope |
 | --- | --- |
-| 1 (this commit) | Backend contract and README link; paired branches only |
+| 1 (contract) | Backend contract and README link; paired branches only |
 | 2 | Incremental storage, ORM, grants, catalogue/startup checks and preservation tests |
 | 3 | Purpose-separated mail jobs, templates, restricted worker and cleanup |
 | 4 | Pending registration, context, explicit completion and authentication boundaries |
