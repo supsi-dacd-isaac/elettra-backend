@@ -278,7 +278,7 @@ jobs:
           assert get_cached_settings().app_version == os.environ["EXPECTED_APP_VERSION"]
           assert Path("/etc/elettra-core-image-commit").read_text().strip() == os.environ["EXPECTED_CORE_COMMIT"]
           assert platform.machine() == {"amd64": "x86_64", "arm64": "aarch64"}[os.environ["EXPECTED_ARCH"]]
-          for module in ("scripts.manage_supervisor", "scripts.activate_session_auth", "scripts.cleanup_supervision", "scripts.password_recovery_worker"):
+          for module in ("scripts.manage_supervisor", "scripts.activate_session_auth", "scripts.cleanup_supervision", "scripts.password_recovery_worker", "scripts.email_verification_worker"):
               subprocess.run([sys.executable, "-m", module, "--help"], check=True, capture_output=True, timeout=20)
           for migration in ("012_auth_attempt_counters.sql", "013_supervision_schema.sql", "014_simulation_audit_operation.sql", "015_supervision_history_floors.sql", "016_global_supervisor_storage.sql", "017_password_recovery.sql", "018_email_verification.sql"):
               assert (Path("/app/db/migrations") / migration).is_file()

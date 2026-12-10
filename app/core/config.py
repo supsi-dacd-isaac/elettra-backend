@@ -18,6 +18,7 @@ from app.core.security_audit_config import SecurityAuditSettings
 from app.core.supervision_config import SupervisionSettings
 from app.core.public_agency_config import PublicAgencySettings
 from app.core.password_recovery_config import PasswordRecoverySettings, RECOVERY_ENV_PATHS, consume_recovery_environment
+from app.core.email_verification_config import (EmailVerificationSettings, VERIFICATION_ENV_PATHS, consume_verification_environment, validate_verification_secrets)
 
 import logging
 
@@ -69,6 +70,13 @@ class Settings(BaseSettings):
     supervision: SupervisionSettings = Field(default_factory=SupervisionSettings)
     public_agencies: PublicAgencySettings = Field(default_factory=PublicAgencySettings)
     password_recovery: PasswordRecoverySettings = Field(default_factory=PasswordRecoverySettings)
+
+    email_verification: EmailVerificationSettings = Field(default_factory=EmailVerificationSettings)
+
+    @model_validator(mode="after")
+    def _separate_verification_secrets(self):
+        validate_verification_secrets(self)
+        return self
 
     # ---- CORS ----
     allowed_origins: List[str] = Field(
@@ -137,7 +145,7 @@ class Settings(BaseSettings):
           - nested "cors": { "origins": "a,b,c" }
         and normalize to list[str].
         """
-        values = consume_recovery_environment(values)
+        values = consume_verification_environment(consume_recovery_environment(values))
         # Consume dotenv's flat audit keys rather than retaining a plaintext
         # secret in model_extra (Settings otherwise accepts unknown fields).
         overrides = {}
@@ -302,6 +310,16 @@ def get_settings(*, strict_file: bool = False) -> Settings:
                 try:raw=json.loads(raw) if raw.strip() else {}
                 except ValueError:raise ValueError('Recovery keyrings must be JSON objects') from None
             _set_in_nested(cfg_dict,['password_recovery',*path],raw)
+
+    for env_key, path in VERIFICATION_ENV_PATHS.items():
+        if env_key in os.environ:
+            raw = os.environ[env_key]
+            if path[-1] in {'encryption_keys', 'binding_keys'}:
+                try:
+                    raw = json.loads(raw) if raw.strip() else {}
+                except ValueError:
+                    raise ValueError('Verification keyrings must be JSON objects') from None
+            _set_in_nested(cfg_dict, ['email_verification', *path], raw)
 
     for field_name in ('hash_key', 'hash_key_version', 'replica_id', 'storage_timeout_seconds'):
         env_key = f'AUDIT_{field_name.upper()}'

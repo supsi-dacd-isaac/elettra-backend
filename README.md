@@ -170,8 +170,10 @@ The [email verification contract](docs/email-verification-contract.md) defines
 mailbox proof before completing new public registrations, explicit compatibility
 for existing accounts, and separate verification/recovery authority. The
 [optional storage foundations](docs/email-verification-storage.md) add migration
-018, ORM, restricted groups and read-only startup/readiness checks. Public flows,
-mail delivery and activation remain later steps; registration is unchanged.
+018, ORM, restricted groups and read-only startup/readiness checks. The
+[verification mail service](docs/email-verification-mail.md) adds separate opt-in
+settings, encrypted delivery, localized messages and restricted worker/cleanup
+commands. Public flows and activation remain later steps; registration is unchanged.
 
 The [supervision and activity audit contract](docs/supervision-contract.md)
 defines the planned global read-only supervisor, session lifecycle, event

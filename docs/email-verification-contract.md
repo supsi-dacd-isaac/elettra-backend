@@ -3,8 +3,10 @@
 Status: implementation contract, recorded on 2026-12-10 on the paired
 `feat/email-verification` branches. Step 1 defined this contract; step 2 adds the
 [optional storage foundations](email-verification-storage.md), migration 018,
-ORM/grants and read-only preflight checks. No verification endpoint, mail-worker
-change, activation or deployment is implemented yet. Existing registration, login,
+ORM/grants and read-only preflight checks. Step 3 adds the
+[verification mail service](email-verification-mail.md), with separate settings,
+envelopes, templates, worker and maintenance. No verification endpoint,
+activation or deployment is implemented yet. Existing registration, login,
 [password recovery](password-recovery-contract.md) and supervisor behavior are
 unchanged until the later implementation steps are complete.
 

@@ -31,22 +31,22 @@ def matches(user, payload, settings):
         return False
 
 
-def seal(payload, id, purpose, settings):
+def seal(payload, id, purpose, settings, *, namespace="elettra-recovery-v1"):
     raw = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode()
     if len(raw) > 4092:
         raise RecoveryError()
     version = settings.active_encryption_key
     nonce = secrets.token_bytes(12)
     plain = len(raw).to_bytes(4, 'big') + raw + secrets.token_bytes(4092-len(raw))
-    aad = f'elettra-recovery-v1:{id}:{purpose}'.encode()
+    aad = f'{namespace}:{id}:{purpose}'.encode()
     return {'payload_ciphertext': AESGCM(key_bytes(settings.encryption_keys[version])).encrypt(nonce, plain, aad),
             'payload_nonce': nonce, 'encryption_key_version': version}
 
 
-def unseal(row, settings):
+def unseal(row, settings, *, namespace="elettra-recovery-v1"):
     try:
         version = row['encryption_key_version']
-        aad = f'elettra-recovery-v1:{row["id"]}:{row["purpose"]}'.encode()
+        aad = f'{namespace}:{row["id"]}:{row["purpose"]}'.encode()
         plain = AESGCM(key_bytes(settings.encryption_keys[version])).decrypt(row['payload_nonce'], row['payload_ciphertext'], aad)
         length = int.from_bytes(plain[:4], 'big')
         if len(plain) != 4096 or not 1 <= length <= 4092:

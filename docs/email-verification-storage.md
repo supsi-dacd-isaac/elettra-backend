@@ -4,7 +4,9 @@ Migration `018_email_verification.sql`, the ORM mappings and read-only catalogue
 checks implement the storage portion of the
 [verification contract](email-verification-contract.md). No mail sender,
 verification endpoint, registration replacement, authentication gate or feature
-activation is added in this step. The frontend is unchanged.
+activation is added by the storage step. The separate
+[step 3 mail service](email-verification-mail.md) builds on these foundations.
+The frontend is unchanged.
 
 ## Existing databases and the legacy boundary
 
@@ -68,11 +70,11 @@ is one-way, cannot be future-dated and clears the encrypted payload atomically.
 Context reads and resends have no SQL right to renew or retarget the request.
 
 Job payloads have the same fixed 4112-byte ciphertext shape and 12-byte nonce as
-the existing encrypted mail envelope. Step 3 will implement encryption/delivery;
+the existing encrypted mail envelope. [Step 3](email-verification-mail.md) implements encryption/delivery;
 SQL shape checks alone are not a cryptographic check. Claim count is at most
 three, leases at most 60 seconds and never past the deadline. Claim transitions,
 preparation, immutable prepared payloads and terminal redaction are guarded.
-The future worker must additionally fence updates with its captured lease UUID.
+The worker additionally fences updates with its captured lease UUID.
 
 A composite FK fixes each job's request, purpose, original acceptance and expiry.
 Resent jobs may be created later but inherit the original request's deadline.
@@ -112,9 +114,10 @@ API/worker groups receive only the explicit user identity/credential-binding
 read columns needed for later operations; maintenance reads user/agency IDs for
 cascade guards. These grants contain no business-table mutation privileges.
 PUBLIC, existing audit groups and existing recovery groups receive no new
-verification rights. Combining verification and recovery mail processing in
-step 3 requires explicit joint privilege validation; an existing recovery worker
-is not silently granted verification access.
+verification rights. Step 3 uses separate verification delivery/maintenance
+processes and identities; an existing recovery worker receives no verification
+access. Combining both in a future process would require explicit joint
+privilege validation.
 
 ## Read-only startup and service validation
 
@@ -129,8 +132,8 @@ verification payloads, account emails, proof digests or mail contents.
   fails even while disabled.
 - **Explicit enabled preflight:** `validate_supervision_schema(...,
   email_verification_enabled=True)` additionally requires 018 and the API
-  principal's effective rights. Typed activation configuration and route wiring
-  are later steps; no new environment activation flag is consumed in step 2.
+  principal's effective rights. Step 3 adds typed mail-service configuration;
+  API activation and route wiring remain later steps.
 
 `validate_email_verification_storage(session, principal='api'|'worker'|'maintainer')`
 supplies the separate service preflight. It rejects privilege escalation through

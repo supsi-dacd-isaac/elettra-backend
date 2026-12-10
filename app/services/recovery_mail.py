@@ -40,11 +40,16 @@ def render_mail(row, payload, settings):
 
 
 async def send_mail(row, payload, settings):
+    return await send_rendered_mail(render_mail(row, payload, settings), payload["email"], settings)
+
+
+async def send_rendered_mail(message, recipient, settings):
+    """Same private bounded transport for recovery and verification messages."""
     mail = settings.mail
     request = {'host':mail.host,'port':mail.port,'tls':mail.tls,'sender':mail.sender,
                'username':mail.username,'password':mail.password.get_secret_value() if mail.password else None,
                'oauth_token':mail.oauth_token.get_secret_value() if mail.oauth_token else None,
-               'recipient':payload['email'],'message':render_mail(row,payload,settings)}
+               'recipient':recipient,'message':message}
     process = await asyncio.create_subprocess_exec(sys.executable, '-m', 'scripts.send_recovery_mail',
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
     try:

@@ -73,3 +73,5 @@ ops/**
 !db/migrations/012_vecto_g3_prediction_stack.sql
 
 !db/migrations/018_email_verification.sql
+
+!scripts/email_verification_worker.py

@@ -57,7 +57,7 @@ def test_operator_commands_and_incremental_migrations_ship_without_dev_scripts()
         assert '!'+directory+'/' in rules
         assert directory+'/**' in rules
     for name in ('scripts/manage_supervisor.py', 'scripts/activate_session_auth.py', 'scripts/cleanup_supervision.py',
-                 'scripts/password_recovery_worker.py','scripts/send_recovery_mail.py',
+                 'scripts/password_recovery_worker.py','scripts/send_recovery_mail.py', 'scripts/email_verification_worker.py',
                  'db/migrations/012_auth_attempt_counters.sql', 'db/migrations/013_supervision_schema.sql',
                  'db/migrations/014_simulation_audit_operation.sql', 'db/migrations/015_supervision_history_floors.sql', 'db/migrations/016_global_supervisor_storage.sql',
                  'db/migrations/017_password_recovery.sql', 'db/migrations/018_email_verification.sql',
