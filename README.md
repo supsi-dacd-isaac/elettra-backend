@@ -166,6 +166,11 @@ restricted persistent worker. Public request/confirmation APIs, audit and the
 paired frontend are implemented. See the [verification guide](docs/password-recovery-tests.md)
 and [later rollout sequence](docs/password-recovery-rollout.md).
 
+The [email verification contract](docs/email-verification-contract.md) defines
+the next, documentation-only step: mailbox proof before completing new public
+registrations, explicit compatibility for existing accounts, and separate
+verification/recovery authority. It is not implemented or activated yet.
+
 The [supervision and activity audit contract](docs/supervision-contract.md)
 defines the planned global read-only supervisor, session lifecycle, event
 register, retention and API boundaries for the combined CAPTCHA/supervision
