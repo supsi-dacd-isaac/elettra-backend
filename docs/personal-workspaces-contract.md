@@ -10,7 +10,7 @@ command, API, frontend, migration execution or feature activation is implemented
 by step 4. The [step 5 preflight](workspace-preflight.md) is now implemented
 separately; its complete report is not permission to migrate or expose data.
 The [step 6 storage expansion](workspace-storage.md) prepares empty workspace
-tables and exact schema/grant checks. Existing data population remains step 7.
+tables and exact schema/grant checks. The [step 7 backfill](workspace-backfill.md) implements initial population and a durable record of legacy exceptions.
 
 ## Account, company and personal workspace
 
@@ -290,7 +290,7 @@ databases; they do not authorize applying them to the running application.
 | 4, completed | Backend | This revised workspace/account/legacy-data documentation and alignment |
 | 5, completed | Backend | Read-only, repeatable migration preflight with evidence classification and private diagnostics |
 | 6, completed | Backend | Workspace schema, links, constraints/indexes and tested expansion compatibility |
-| 7 | Backend | Initial workspace population, accepted resource mappings and explicit legacy exceptions |
+| 7, completed | Backend | Initial workspace population, accepted resource mappings and explicit legacy exceptions |
 | 8 | Backend | Owned workspace APIs, request context and controlled administrative scope |
 | 9 | Backend | Private operational data and auxiliary-trip isolation, preserving common catalogues |
 | 10 | Backend | Simulations/results/background jobs, audit and supervisor context |

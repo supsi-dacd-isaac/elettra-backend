@@ -268,21 +268,29 @@ def bounded_query(name, sql):
     return f'SELECT {projection},octet_length(q.refs)>65536 AS oversized FROM ({sql}) q'
 
 
+SOURCE_TABLES = ('gtfs_agencies','users','buses_models','buses','depots','shifts','prediction_runs',
+              'optimization_runs','yearly_analysis','yearly_analysis_weather_revisions','gtfs_trips',
+              'gtfs_routes','gtfs_stops','gtfs_stops_times','elevation_profile_jobs','shifts_structures',
+              'trip_predictions','supervision_agency_provenance')
+
+
 async def collect(connection, *, max_resources=250_000, max_rows=1_000_000):
     """Caller must own a fresh REPEATABLE READ READ ONLY transaction."""
     if not connection.is_in_transaction() or await connection.fetchval('SHOW transaction_read_only') != 'on':
         raise PreflightIncomplete()
     if await connection.fetchval('SHOW transaction_isolation') != 'repeatable read':
         raise PreflightIncomplete()
+    data, schema = await _read_inventory(connection, max_resources, max_rows)
+    return data.report(schema)
+
+
+async def _read_inventory(connection, max_resources, max_rows):
+    """Internal shared scan. Callers establish a read-only snapshot or lock all sources."""
     if not 1 <= max_resources <= 1_000_000 or not 1 <= max_rows <= 5_000_000:
         raise PreflightIncomplete()
     # RLS/views/foreign tables could hide or execute data; refuse incomplete views.
-    tables = ('gtfs_agencies','users','buses_models','buses','depots','shifts','prediction_runs',
-              'optimization_runs','yearly_analysis','yearly_analysis_weather_revisions','gtfs_trips',
-              'gtfs_routes','gtfs_stops','gtfs_stops_times','elevation_profile_jobs','shifts_structures',
-              'trip_predictions','supervision_agency_provenance')
-    relations = await connection.fetch("SELECT c.relname,c.relkind::text AS relkind,c.relrowsecurity FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname=ANY($1::text[])", list(tables))
-    if len(relations)!=len(tables) or any(r['relkind']!='r' or r['relrowsecurity'] for r in relations):
+    relations = await connection.fetch("SELECT c.relname,c.relkind::text AS relkind,c.relrowsecurity FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname=ANY($1::text[])", list(SOURCE_TABLES))
+    if len(relations)!=len(SOURCE_TABLES) or any(r['relkind']!='r' or r['relrowsecurity'] for r in relations):
         raise PreflightIncomplete()
     data = Assessment(max_resources=max_resources, max_links=max_rows)
     trips, stops = {}, {}
@@ -386,4 +394,4 @@ async def collect(connection, *, max_resources=250_000, max_rows=1_000_000):
                 data.link(node,'private_stop',stop.id)
     schema = {'email_verification': bool(await connection.fetchval("SELECT to_regclass('public.email_verification_requests')")),
               'workspaces': bool(await connection.fetchval("SELECT to_regclass('public.personal_workspaces')"))}
-    return data.report(schema)
+    return data, schema

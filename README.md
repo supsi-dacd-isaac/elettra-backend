@@ -175,7 +175,7 @@ for existing accounts, and separate verification/recovery authority. The
 settings, encrypted delivery, localized messages and restricted worker/cleanup
 commands. Public flows and activation remain later steps; registration is unchanged.
 
-The [personal workspace and account contract](docs/personal-workspaces-contract.md)
+The [personal workspace and account documentation](docs/personal-workspaces-contract.md)
 revises that target: one account can work with several companies through separate
 private workspaces. It defines request/ownership boundaries, conservative legacy
 data handling and the current 20-step plan. Step 4 updates documentation only;
@@ -184,8 +184,9 @@ workspace APIs and frontend are not implemented yet. The
 metadata assessment with aggregate diagnostics and optional private reports.
 The [step 6 workspace storage](docs/workspace-storage.md) supplies optional
 migration 019, typed resource associations, last-used preferences, restricted
-groups and compatible catalogue checks. Workspace tables remain unpopulated
-until the later controlled backfill.
+groups and compatible catalogue checks. The [step 7 backfill](docs/workspace-backfill.md) adds an
+operator-only journal and a resumable command to populate initial workspaces.
+Schema installation alone leaves workspace data empty.
 
 The [supervision and activity audit contract](docs/supervision-contract.md)
 defines the planned global read-only supervisor, session lifecycle, event

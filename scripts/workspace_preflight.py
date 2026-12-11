@@ -12,8 +12,8 @@ import asyncpg
 from app.services.workspace_preflight import PreflightIncomplete, collect
 
 
-def source_dsn():
-    raw = os.environ.get('WORKSPACE_PREFLIGHT_DATABASE_URL')
+def source_dsn(variable='WORKSPACE_PREFLIGHT_DATABASE_URL'):
+    raw = os.environ.get(variable)
     try:
         parsed = urlsplit(raw or '')
         if parsed.scheme not in {'postgresql','postgresql+asyncpg'} or not parsed.hostname or not parsed.path.strip('/') or parsed.query or parsed.fragment:

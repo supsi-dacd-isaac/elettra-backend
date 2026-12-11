@@ -153,4 +153,4 @@ The pre-existing passlib `crypt` deprecation warning is unchanged.
 No full scientific-backend or frontend suite, image build, real email, application
 DB inspection/migration, service restart, push, RC or deployment ran for this
 backend storage step. Disposable test containers were removed. Data population
-and reviewed treatment of legacy exceptions remain step 7.
+and reviewed treatment of legacy exceptions are covered by the [step 7 backfill](workspace-backfill.md).
