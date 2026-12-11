@@ -3,9 +3,9 @@
 ## Status and scope
 
 This document defines the agreed removal behavior. Steps 1 to 3 provide the
-documentation, database protections and authenticated API. The frontend removal
-action and recovery of other tabs are delivered in steps 4 and 5. The combined
-stack rehearsal and complete checks follow in step 6.
+documentation, database protections and authenticated API. The frontend adds
+the removal action and explicit recovery of other tabs. The complete suites and
+compiled-stack rehearsal cover the combined implementation.
 
 An ordinary account may remove any of its empty personal workspaces, including
 the first company selected at registration. At least one company must remain
@@ -213,3 +213,45 @@ Run focused tests with each functional commit. Run the complete relevant suites
 and PostgreSQL compatibility gates during step 6. Local processes and children
 use at most eight logical CPUs. Step 1 validates documentation consistency and
 links. The implementation sequence is local work.
+
+## Installing the completed feature
+
+1. Verify the existing account/workspace transition and historical backfill are
+   complete through migrations 023–026. Capture a database backup and record
+   running image revisions. Pause API writes and mail/background workers during
+   the coordinated update.
+2. Apply 027_workspace_removal.sql followed by 028_workspace_removal_api.sql
+   as the schema operator. Neither migration deletes application resources or
+   changes existing account/company assignments. The new private security table
+   records the pre-removal affiliation and generation offset.
+3. Install the same updated backend code for API, recovery and verification
+   services. Package migrations 027 and 028 in the runtime image: readiness
+   compares the protected function definitions with those packaged sources.
+   Existing logins inherit the narrow capabilities through their established
+   service groups; do not grant them the private security table or remover role.
+4. Install the paired frontend and keep personal workspaces enabled. Verify
+   health, /auth/me, directory and batch eligibility with the actual restricted
+   API login. Check normal sign-in and preserved resource visibility.
+5. Rehearse removal using synthetic accounts: empty first and secondary company,
+   blocked resource-bearing and last company, surviving sessions, re-addition
+   with a new UUID, and a second tab retaining a draft until explicit recovery.
+
+The browser publishes only an invalidation hint after removal. Each other tab
+fetches its own verified account and directory. A missing active workspace
+aborts its requests and disables its old view; explicit continuation reloads a
+fresh document. A surviving workspace retains its selection and unsaved form.
+
+The disposable compiled-stack gate is:
+
+```sh
+taskset -c 0-7 .venv/bin/python scripts/test_combined_release.py --suite workspaces \
+  --backend-image <cached-runtime-image> --frontend-image <cached-nginx-image> \
+  --output /tmp/elettra-workspace-removal-check
+```
+
+It provisions synthetic accounts and a restricted runtime principal in an owned
+PostgreSQL container, serves the compiled frontend, and runs desktop/mobile
+removal against real HTTP and SQL. It never mounts a deployment database or
+uses institutional email credentials. The normal complete backend suite uses
+--suite backend; dedicated PostgreSQL 16/18 storage/API gates remain available
+through scripts/test_supervision_schema.sh --workspace-removal-api.

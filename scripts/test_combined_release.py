@@ -77,6 +77,7 @@ class IsolatedChecks:
         # New test support is also available before its first local commit.
         shutil.copy2(ROOT / 'test_support/integration_live.py', self.source / 'test_support/integration_live.py')
         shutil.copy2(ROOT / 'test_support/integration_guard.py', self.source / 'test_support/integration_guard.py')
+        shutil.copy2(ROOT / 'test_support/integration_workspaces.py', self.source / 'test_support/integration_workspaces.py')
         (self.source / '.integration-run-id').write_text(self.run_id + '\n')
         # Use the active, requirements.lock-synchronized virtualenv, not the
         # older packages embedded in a previously built runtime image.
@@ -172,7 +173,7 @@ class IsolatedChecks:
             raise RuntimeError('Integration ports must be loopback-only.')
         return 'http://' + binding
 
-    def live(self, frontend, *, recovery=False):
+    def live(self, frontend, *, recovery=False, workspaces=False):
         self.frontend_image = command(['docker', 'image', 'inspect', self.frontend_image_ref, '--format', '{{.Id}}']).stdout.decode().strip()
         self.evidence.update(frontend_image=self.frontend_image,
             frontend_commit=command(['git', '-C', frontend, 'rev-parse', 'HEAD']).stdout.decode().strip())
@@ -182,6 +183,7 @@ class IsolatedChecks:
         config = yaml.safe_load((self.source / 'config/elettra-config.image.yaml').read_text())
         # Browser scenarios share a proxy IP and run rapidly. Preserve the real
         # SQL limiter and three-failure challenge, but allow the fixture logins.
+        config['personal_workspaces_enabled'] = workspaces
         config['auth_counters'] = {'login': {'ip_limit': 200, 'account_limit': 100, 'pair_limit': 100}}
         if recovery:
             import base64,secrets
@@ -196,7 +198,8 @@ class IsolatedChecks:
         env.update({'ELETTRA_INTEGRATION_RUN_ID': self.run_id, 'TURNSTILE_MODE': 'local',
                     'TURNSTILE_SECRET_KEY': '1x0000000000000000000000000000000AA'})
         if recovery:env['ELETTRA_INTEGRATION_RECOVERY']='1'
-        self.python(env, ['-m', 'test_support.integration_live'], 'fixture.log')
+        module = 'test_support.integration_workspaces' if workspaces else 'test_support.integration_live'
+        self.python(env, ['-m', module], 'fixture.log')
         if recovery:
             mailpit=f'elettra-integration-mailpit-{self.run_id[:12]}'
             self.start(mailpit,['--network',f'container:{self.pg}','--read-only','--tmpfs','/tmp:rw,nosuid,nodev,size=32m',
@@ -233,7 +236,7 @@ for attempt in range(100):
         api = f'elettra-integration-api-{self.run_id[:12]}'
         self.containers.append(api)
         command([*self.python_args(api, env)[:2], '-d', *self.python_args(api, env)[2:],
-                 '-m', 'uvicorn', 'test_support.integration_live:app', '--host', '0.0.0.0', '--port', '8000'])
+                 '-m', 'uvicorn', module + ':app', '--host', '0.0.0.0', '--port', '8000'])
         identity = self.published_url(8000) + '/api/v1/__integration__/identity'
         # Cold scientific-module imports can exceed ten seconds under the
         # shared eight-core browser budget. Keep a bounded readiness deadline.
@@ -259,6 +262,7 @@ for attempt in range(100):
         shutil.copy2(frontend / 'docker/40-write-runtime-config.sh', runtime_script)
         runtime_script.chmod(0o755)  # Match Dockerfile COPY --chmod=755.
         self.start(web, ['--network', f'container:{self.pg}', '-e', 'API_BACKEND_URL=http://127.0.0.1:8000', '-e', 'ESC=$',
+            '-e', f'PERSONAL_WORKSPACES_ENABLED={str(workspaces).lower()}',
             '-e', 'CARTO_API_KEY=integration-public-placeholder', '-e', 'TURNSTILE_MODE=local', '-e', 'TURNSTILE_SITE_KEY=1x00000000000000000000AA',
             '-v', f'{dist}:/usr/share/nginx/html/elettra',
             '-v', f'{frontend / "docker/nginx.conf.template"}:/etc/nginx/templates/default.conf.template:ro',
@@ -282,7 +286,7 @@ for attempt in range(100):
         live_env = {**os.environ, 'ELETTRA_INTEGRATION_MANIFEST': str(manifest), 'ELETTRA_INTEGRATION_RUN_ID': self.run_id,
                     'ELETTRA_INTEGRATION_RESULTS': str(self.output / 'browser-results')}
         with (self.output / 'browser.log').open('wb') as log:
-            result = subprocess.run(['npm', '--prefix', str(frontend), 'run', 'test:integration', *(['--','tests/integration/password-recovery.spec.js'] if recovery else ['--','tests/integration/combined-release.spec.js'])],
+            result = subprocess.run(['npm', '--prefix', str(frontend), 'run', 'test:integration', *(['--','tests/integration/password-recovery.spec.js'] if recovery else ['--','tests/integration/workspace-removal.spec.js' if workspaces else 'tests/integration/combined-release.spec.js'])],
                                     env=live_env, stdout=log, stderr=subprocess.STDOUT, check=False)
         if result.returncode:
             raise RuntimeError(f'Live integration failed; see {self.output / "browser.log"}')
@@ -313,7 +317,7 @@ def main():
     parser.add_argument('--backend-image', default='ghcr.io/supsi-dacd-isaac/elettra-backend')
     parser.add_argument('--frontend-image', default='nginx:alpine')
     parser.add_argument('--frontend', type=Path, default=ROOT.parent / 'frontend')
-    parser.add_argument('--suite', choices=('backend', 'live', 'recovery', 'all'), default='all')
+    parser.add_argument('--suite', choices=('backend', 'live', 'recovery', 'workspaces', 'all'), default='all')
     parser.add_argument('--output', type=Path, default=Path('/tmp') / f'elettra-integration-results-{uuid.uuid4().hex[:12]}')
     args = parser.parse_args()
     checks = IsolatedChecks(args.output.resolve(), args.backend_image, args.frontend_image)
@@ -325,8 +329,8 @@ def main():
         checks.database()
         if args.suite in ('backend', 'all'):
             checks.backend_suite()
-        if args.suite in ('live', 'recovery', 'all'):
-            checks.live(args.frontend.resolve(),recovery=args.suite=='recovery')
+        if args.suite in ('live', 'recovery', 'workspaces', 'all'):
+            checks.live(args.frontend.resolve(),recovery=args.suite=='recovery',workspaces=args.suite=='workspaces')
     finally:
         checks.close()
 

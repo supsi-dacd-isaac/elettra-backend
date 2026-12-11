@@ -41,8 +41,11 @@ async def prepare():
                 for role in ('analyst','supervisor') for surface in ('desktop','mobile')]
         for name,role,agency in identities:
             uid, email = uuid4(), name + '@integration.example.com'
-            await c.execute("INSERT INTO users(id,company_id,email,full_name,password_hash,role) VALUES($1,$2,$3,$4,$5,$6)",
-                            uid, agencies[agency] if agency else None, email, 'Integration ' + name, get_password_hash(PASSWORD), role)
+            async with c.transaction():
+                await c.execute("INSERT INTO users(id,company_id,email,full_name,password_hash,role) VALUES($1,$2,$3,$4,$5,$6)",
+                                uid, agencies[agency] if agency else None, email, 'Integration ' + name, get_password_hash(PASSWORD), role)
+                if agency:
+                    await c.execute("INSERT INTO personal_workspaces(owner_user_id,agency_id) VALUES($1,$2)", uid, agencies[agency])
             users[name] = dict(id=str(uid), email=email, password=PASSWORD, role=role, agency_id=str(agencies[agency]) if agency else None)
         owner = UUID(users['owner']['id'])
         ids = {name: uuid4() for name in ('model', 'bus', 'shift', 'stop', 'depot', 'route', 'trip', 'aux',
@@ -81,7 +84,7 @@ async def prepare():
                         ids['event'], owner, agencies['alpha'], ids['deleted'], json.dumps({'password_hash': CANARY}))
         await c.execute("CREATE ROLE elettra_live_runtime LOGIN PASSWORD 'integration-runtime-password'; GRANT elettra_audit_writer TO elettra_live_runtime")
         # Preserve the append-only audit/session/state grants from migration 013.
-        tables = await c.fetch("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('audit_events','auth_sessions','supervision_state','supervision_agency_provenance','password_recovery_jobs','password_reset_tokens')")
+        tables = await c.fetch("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('audit_events','auth_sessions','supervision_state','supervision_agency_provenance','password_recovery_jobs','password_reset_tokens','workspace_account_security')")
         for row in tables:
             await c.execute(f'GRANT SELECT,INSERT,UPDATE,DELETE ON public."{row[0]}" TO elettra_live_runtime')
         await c.execute('GRANT elettra_recovery_api TO elettra_live_runtime')

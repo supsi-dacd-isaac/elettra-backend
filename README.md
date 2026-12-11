@@ -169,12 +169,19 @@ and [later rollout sequence](docs/password-recovery-rollout.md).
 New users confirm their mailbox, review their first company and choose their
 password before the backend creates the account and its personal workspace.
 Existing users keep their credentials. Additional companies can be added in
-Settings, and each owner has a separate workspace for each selected company.
+Transport companies, and each owner has a separate workspace for each selected company.
 See the [account API](docs/email-verification-contract.md), [workspace API](docs/workspace-runtime.md)
 and [coordinated migration, configuration and rollback guide](docs/workspace-verification-rollout.md).
 
 On an existing database, complete the initial backfill and migrations 021–026 before
 enabling workspaces. The rollout guide includes the per-account visibility check.
+Apply migrations **027 and 028**, in that order, before installing the paired
+workspace-removal backend and frontend. Any empty company can then be removed,
+including the first, while at least one must remain. Saved resources and pending
+processing or cleanup block removal. Account credentials, existing sessions,
+mail proofs and administrative authority retain their previous meaning. See the
+[removal rules and operator sequence](docs/workspace-removal.md).
+
 
 The [supervision and activity audit contract](docs/supervision-contract.md)
 defines the planned global read-only supervisor, session lifecycle, event
