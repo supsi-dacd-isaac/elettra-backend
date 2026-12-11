@@ -9,6 +9,8 @@ the workspace adaptations described below. No workspace schema, preflight
 command, API, frontend, migration execution or feature activation is implemented
 by step 4. The [step 5 preflight](workspace-preflight.md) is now implemented
 separately; its complete report is not permission to migrate or expose data.
+The [step 6 storage expansion](workspace-storage.md) prepares empty workspace
+tables and exact schema/grant checks. Existing data population remains step 7.
 
 ## Account, company and personal workspace
 
@@ -285,9 +287,9 @@ databases; they do not authorize applying them to the running application.
 | 1, completed | Backend | Original verification contract and paired branches |
 | 2, completed | Backend | Optional migration 018, ORM, restricted grants and catalogue probes |
 | 3, completed | Backend | Verification mail settings, encryption, templates, worker and maintenance |
-| 4 | Backend | This revised workspace/account/legacy-data contract and documentation alignment |
+| 4, completed | Backend | This revised workspace/account/legacy-data documentation and alignment |
 | 5, completed | Backend | Read-only, repeatable migration preflight with evidence classification and private diagnostics |
-| 6 | Backend | Workspace schema, links, constraints/indexes and tested expansion compatibility |
+| 6, completed | Backend | Workspace schema, links, constraints/indexes and tested expansion compatibility |
 | 7 | Backend | Initial workspace population, accepted resource mappings and explicit legacy exceptions |
 | 8 | Backend | Owned workspace APIs, request context and controlled administrative scope |
 | 9 | Backend | Private operational data and auxiliary-trip isolation, preserving common catalogues |

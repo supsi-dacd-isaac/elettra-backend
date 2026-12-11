@@ -182,6 +182,10 @@ data handling and the current 20-step plan. Step 4 updates documentation only;
 workspace APIs and frontend are not implemented yet. The
 [step 5 preflight](docs/workspace-preflight.md) adds an explicit, read-only
 metadata assessment with aggregate diagnostics and optional private reports.
+The [step 6 workspace storage](docs/workspace-storage.md) supplies optional
+migration 019, typed resource associations, last-used preferences, restricted
+groups and compatible catalogue checks. Workspace tables remain unpopulated
+until the later controlled backfill.
 
 The [supervision and activity audit contract](docs/supervision-contract.md)
 defines the planned global read-only supervisor, session lifecycle, event

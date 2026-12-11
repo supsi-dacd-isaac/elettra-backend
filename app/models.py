@@ -20,9 +20,88 @@ from app.core.email_verification_definitions import (
     EMAIL_VERIFICATION_JOBS_CHECKS,
     EMAIL_VERIFICATION_TOKENS_CHECKS,
 )
+from app.core.workspace_definitions import RESOURCE_TARGETS, LINK_IDENTITY_CHECK
 
 class Base(DeclarativeBase):
     pass
+
+
+class PersonalWorkspaces(Base):
+    __tablename__ = 'personal_workspaces'
+    __table_args__ = (
+        PrimaryKeyConstraint('id', name='personal_workspaces_pkey'),
+        ForeignKeyConstraint(['owner_user_id'], ['users.id'], ondelete='CASCADE', name='personal_workspaces_owner_fkey'),
+        ForeignKeyConstraint(['agency_id'], ['gtfs_agencies.id'], ondelete='RESTRICT', name='personal_workspaces_agency_fkey'),
+        UniqueConstraint('owner_user_id','agency_id', name='personal_workspaces_owner_agency_key'),
+        UniqueConstraint('id','owner_user_id', name='personal_workspaces_identity_key'),
+        CheckConstraint('isfinite(created_at)', name='personal_workspaces_clock_check'),
+        Index('personal_workspaces_agency_idx','agency_id','owner_user_id'),
+        {'schema':'public'},
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=text('gen_random_uuid()'))
+    owner_user_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    agency_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('clock_timestamp()'))
+
+
+class WorkspaceResourceLinks(Base):
+    __tablename__ = 'workspace_resource_links'
+    __table_args__ = (
+        PrimaryKeyConstraint('resource_kind','resource_id', name='workspace_resource_links_pkey'),
+        ForeignKeyConstraint(['workspace_id','owner_user_id'], ['public.personal_workspaces.id','public.personal_workspaces.owner_user_id'],
+                             ondelete='CASCADE', name='workspace_resource_links_workspace_fkey'),
+        *(ForeignKeyConstraint([kind+'_id'],[table+'.id'],ondelete='CASCADE',name='workspace_resource_links_'+kind+'_fkey')
+          for kind,table in RESOURCE_TARGETS.items()),
+        CheckConstraint(LINK_IDENTITY_CHECK, name='workspace_resource_links_identity_check'),
+        CheckConstraint('isfinite(linked_at)', name='workspace_resource_links_clock_check'),
+        Index('workspace_resource_links_workspace_idx','workspace_id','resource_kind','resource_id'),
+        Index('workspace_resource_links_owner_idx','owner_user_id','resource_kind','resource_id'),
+        *(Index('workspace_resource_links_'+kind+'_idx',kind+'_id',postgresql_where=text('('+kind+'_id IS NOT NULL)')) for kind in RESOURCE_TARGETS),
+        {'schema':'public'},
+    )
+    resource_kind: Mapped[str] = mapped_column(Text)
+    resource_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    owner_user_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    linked_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('clock_timestamp()'))
+    model_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    bus_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    depot_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    shift_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    prediction_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    optimization_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    analysis_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    revision_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    auxiliary_trip_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    private_stop_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+
+
+class PersonalWorkspacePreferences(Base):
+    __tablename__ = 'personal_workspace_preferences'
+    __table_args__ = (
+        PrimaryKeyConstraint('user_id', name='personal_workspace_preferences_pkey'),
+        ForeignKeyConstraint(['workspace_id','user_id'], ['public.personal_workspaces.id','public.personal_workspaces.owner_user_id'],
+                             ondelete='CASCADE',name='personal_workspace_preferences_workspace_fkey'),
+        Index('personal_workspace_preferences_workspace_idx','workspace_id','user_id'),
+        {'schema':'public'},
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+
+
+class WorkspaceSchemaState(Base):
+    __tablename__ = 'workspace_schema_state'
+    __table_args__ = (
+        PrimaryKeyConstraint('id', name='workspace_schema_state_pkey'),
+        CheckConstraint('id', name='workspace_schema_state_singleton_check'),
+        CheckConstraint("schema_version = 1 AND phase = 'expansion'", name='workspace_schema_state_version_check'),
+        CheckConstraint('isfinite(installed_at)', name='workspace_schema_state_clock_check'),
+        {'schema':'public'},
+    )
+    id: Mapped[bool] = mapped_column(Boolean, server_default=text('true'))
+    schema_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text('1'))
+    phase: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'expansion'::text"))
+    installed_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text('clock_timestamp()'))
 
 
 class GtfsAgencies(Base):

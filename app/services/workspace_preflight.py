@@ -221,18 +221,22 @@ QUERIES = {
         (features->'config' IS NULL OR jsonb_typeof(features->'config')='object')) valid_shape FROM public.yearly_analysis ORDER BY id""",
     'revision': """SELECT id,yearly_analysis_id,jsonb_build_object('previous',previous_prediction_run_ids,'new',new_prediction_run_ids)::text refs
       FROM public.yearly_analysis_weather_revisions ORDER BY id""",
-    'trips': """SELECT t.id,t.status::text,r.agency_id,t.route_id IS NOT NULL AND r.id IS NULL broken_route,
+    'trips': """WITH referenced AS MATERIALIZED (
+      SELECT trip_id id FROM public.shifts_structures UNION SELECT trip_id FROM public.trip_predictions
+      UNION SELECT id FROM public.gtfs_trips WHERE status<>'gtfs')
+      SELECT t.id,t.status::text,r.agency_id,t.route_id IS NOT NULL AND r.id IS NULL broken_route,
       jsonb_build_object('owner',j.payload->'owner_user_id')::text refs,
       j.id IS NULL OR jsonb_typeof(j.payload)='object' valid_shape
-      FROM public.gtfs_trips t LEFT JOIN public.gtfs_routes r ON r.id=t.route_id
+      FROM referenced ref JOIN public.gtfs_trips t ON t.id=ref.id LEFT JOIN public.gtfs_routes r ON r.id=t.route_id
       LEFT JOIN public.elevation_profile_jobs j ON j.trip_id=t.id
-      WHERE t.status<>'gtfs' OR EXISTS(SELECT 1 FROM public.shifts_structures s WHERE s.trip_id=t.id)
-        OR EXISTS(SELECT 1 FROM public.trip_predictions p WHERE p.trip_id=t.id) ORDER BY t.id""",
-    'stops': """SELECT s.id,EXISTS(SELECT 1 FROM public.gtfs_stops_times st JOIN public.gtfs_trips t ON t.id=st.trip_id
-      WHERE st.stop_id=s.id AND t.status='gtfs') shared FROM public.gtfs_stops s
-      WHERE EXISTS(SELECT 1 FROM public.depots d WHERE d.stop_id=s.id)
-        OR EXISTS(SELECT 1 FROM public.gtfs_stops_times st JOIN public.gtfs_trips t ON t.id=st.trip_id
-          WHERE st.stop_id=s.id AND t.status<>'gtfs') ORDER BY s.id""",
+      ORDER BY t.id""",
+    'stops': """WITH candidates AS MATERIALIZED (
+      SELECT stop_id id FROM public.depots WHERE stop_id IS NOT NULL UNION
+      SELECT st.stop_id FROM public.gtfs_stops_times st JOIN public.gtfs_trips t ON t.id=st.trip_id WHERE t.status<>'gtfs'),
+      shared AS MATERIALIZED (SELECT DISTINCT st.stop_id FROM candidates c JOIN public.gtfs_stops_times st ON st.stop_id=c.id
+        JOIN public.gtfs_trips t ON t.id=st.trip_id WHERE t.status='gtfs')
+      SELECT s.id,shared.stop_id IS NOT NULL shared FROM candidates c JOIN public.gtfs_stops s ON s.id=c.id
+        LEFT JOIN shared ON shared.stop_id=s.id ORDER BY s.id""",
     'shift_links': 'SELECT id,shift_id,trip_id FROM public.shifts_structures ORDER BY id',
     'prediction_links': 'SELECT id,prediction_run_id,trip_id FROM public.trip_predictions ORDER BY id',
     'stop_links': """SELECT st.id,st.trip_id,st.stop_id FROM public.gtfs_stops_times st JOIN public.gtfs_trips t ON t.id=st.trip_id
@@ -317,6 +321,9 @@ async def collect(connection, *, max_resources=250_000, max_rows=1_000_000):
                 continue
             if name in {'shift_links','prediction_links','stop_links'}:
                 if name=='stop_links':
+                    if row['stop_id'] not in stops:
+                        trip=data.resources.get(('auxiliary_trip',identifier(row['trip_id'])))
+                        if trip:trip.invalid=True;trip.reasons.add('dangling_stop')
                     node=data.resources.get(('private_stop',identifier(row['stop_id'])))
                     if node:data.link(node,'auxiliary_trip',row['trip_id'],required=True)
                     continue

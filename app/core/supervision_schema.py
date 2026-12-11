@@ -1,4 +1,4 @@
-"""Read-only preflight for 013–016, optional 017/018 and effective runtime grants."""
+"""Read-only preflight for 013–016, optional 017–019 and effective runtime grants."""
 
 import json
 import re
@@ -14,12 +14,14 @@ from app.core.email_verification_definitions import VERIFICATION_TABLE_NAMES
 from app.core.email_verification_storage import VERIFICATION_CATALOG_SQL, verification_schema_problems
 from app.core.password_recovery_definitions import RECOVERY_TABLE_NAMES
 from app.core.password_recovery_storage import RECOVERY_CATALOG_SQL, recovery_schema_problems
+from app.core.workspace_definitions import WORKSPACE_TABLE_NAMES
+from app.core.workspace_storage import WORKSPACE_CATALOG_SQL, workspace_schema_problems
 
 
-MIGRATION = "db/migrations/013_supervision_schema.sql, 014_simulation_audit_operation.sql, 015_supervision_history_floors.sql and 016_global_supervisor_storage.sql; 017_password_recovery.sql for installed/enabled recovery; 018_email_verification.sql for installed/enabled email verification"
+MIGRATION = "db/migrations/013_supervision_schema.sql, 014_simulation_audit_operation.sql, 015_supervision_history_floors.sql and 016_global_supervisor_storage.sql; 017_password_recovery.sql for installed/enabled recovery; 018_email_verification.sql for installed/enabled email verification; 019_personal_workspaces.sql for installed workspace expansion"
 NEW_TABLES = (SupervisionState.__table__, AuthSessions.__table__, AuditEvents.__table__, SupervisionAgencyProvenance.__table__)
 WORK_TABLES = (PredictionRuns.__table__, OptimizationRuns.__table__, YearlyAnalysis.__table__)
-TABLE_NAMES = [table.name for table in (*NEW_TABLES, *WORK_TABLES)] + ["users", *RECOVERY_TABLE_NAMES, *VERIFICATION_TABLE_NAMES]
+TABLE_NAMES = [table.name for table in (*NEW_TABLES, *WORK_TABLES)] + ["users", *RECOVERY_TABLE_NAMES, *VERIFICATION_TABLE_NAMES, *WORKSPACE_TABLE_NAMES]
 TRIGGERS = {
     'supervision_agency_provenance': ('agency_provenance_immutable', 'reject_agency_provenance_change'),
     "audit_events": ("audit_events_immutable", "reject_audit_event_update"),
@@ -67,6 +69,7 @@ SELECT jsonb_build_object(
       'type', t.tgtype, 'function', p.proname, 'schema', pn.nspname,
       'definer', p.prosecdef, 'arguments', t.tgnargs, 'when', t.tgqual IS NOT NULL,
       'columns', t.tgattr::text, 'body', p.prosrc, 'config', p.proconfig,
+      'constraint',t.tgconstraint<>0,'deferrable',t.tgdeferrable,'initially_deferred',t.tginitdeferred,
       'owner_reachable', pg_has_role(current_user, p.proowner, 'MEMBER') OR pg_has_role(session_user, p.proowner, 'MEMBER')))
     FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
     JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_proc p ON p.oid=t.tgfoid
@@ -105,6 +108,9 @@ SELECT jsonb_build_object(
   ),
   'verification', (
 """ + VERIFICATION_CATALOG_SQL + """
+  ),
+  'workspace', (
+""" + WORKSPACE_CATALOG_SQL + """
   )
 )
 """)
@@ -206,6 +212,7 @@ def schema_problems(catalog: dict, *, runtime_writer: bool = True, password_reco
     problems += recovery_schema_problems(catalog, enabled=password_recovery_enabled,
                                         principal='api' if runtime_writer and password_recovery_enabled else None)
     problems += verification_schema_problems(catalog, enabled=email_verification_enabled, principal='api' if email_verification_enabled and runtime_writer else None)
+    problems += workspace_schema_problems(catalog)
     if not runtime_writer:
         return problems
     permissions = catalog.get('permissions') or {}

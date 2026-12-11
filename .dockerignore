@@ -76,3 +76,4 @@ ops/**
 
 !scripts/email_verification_worker.py
 !scripts/workspace_preflight.py
+!db/migrations/019_personal_workspaces.sql
