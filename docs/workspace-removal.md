@@ -255,3 +255,8 @@ removal against real HTTP and SQL. It never mounts a deployment database or
 uses institutional email credentials. The normal complete backend suite uses
 --suite backend; dedicated PostgreSQL 16/18 storage/API gates remain available
 through scripts/test_supervision_schema.sh --workspace-removal-api.
+
+To rerun only a failing fixture or test after the complete gate, use --suite
+backend --backend-test tests/test_user_data_isolation.py (repeat --backend-test
+for additional repository test files). This preserves the same disposable
+CI-equivalent database and target checks without repeating successful suites.

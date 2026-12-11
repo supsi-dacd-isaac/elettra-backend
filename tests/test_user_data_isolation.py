@@ -439,16 +439,19 @@ async def _insert_derived_and_gtfs_rows(ctx: dict) -> None:
             """,
             f"isolation_foreign_{uuid.uuid4().hex}",
         )
-        foreign_user = await conn.fetchval(
-            """
-            INSERT INTO users (
-                company_id, email, full_name, password_hash, role
-            ) VALUES ($1, $2, 'Isolation foreign user', 'not-used', 'analyst')
-            RETURNING id
-            """,
-            foreign_agency,
-            f"tmp_isolation_foreign_{uuid.uuid4().hex}@example.com",
-        )
+        async with conn.transaction():
+            foreign_user = await conn.fetchval(
+                """
+                INSERT INTO users (
+                    company_id, email, full_name, password_hash, role
+                ) VALUES ($1, $2, 'Isolation foreign user', 'not-used', 'analyst')
+                RETURNING id
+                """,
+                foreign_agency,
+                f"tmp_isolation_foreign_{uuid.uuid4().hex}@example.com",
+            )
+            if await conn.fetchval("SELECT to_regclass('public.personal_workspaces') IS NOT NULL"):
+                await conn.execute("INSERT INTO public.personal_workspaces(owner_user_id,agency_id) VALUES($1,$2)", foreign_user, foreign_agency)
         foreign_route = await conn.fetchval(
             """
             INSERT INTO gtfs_routes (route_id, agency_id, route_short_name)

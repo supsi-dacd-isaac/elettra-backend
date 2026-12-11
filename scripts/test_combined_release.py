@@ -144,7 +144,7 @@ class IsolatedChecks:
         args.extend(['--entrypoint', 'python', self.backend_image])
         return args
 
-    def backend_suite(self):
+    def backend_suite(self, tests=()):
         env = self.base_environment()
         env.update({'GITHUB_ACTIONS': 'true', 'ELETTRA_TESTING': '1', 'PYTEST_DISABLE_PLUGIN_AUTOLOAD': '1',
             'AUTH_COUNTER_TEST_DATABASE_URL': 'postgresql://admin:admin@127.0.0.1:5432/elettra_auth_tests',
@@ -154,10 +154,10 @@ class IsolatedChecks:
         name = f'elettra-integration-pytest-{self.run_id[:12]}'
         self.containers.append(name)
         with (self.output / 'backend-pytest.log').open('wb') as log:
-            result = command([*self.python_args(name, env), '-m', 'pytest', '-p', 'pytest_asyncio.plugin', '-p', 'anyio.pytest_plugin', '-q'], output=log, check=False)
+            result = command([*self.python_args(name, env), '-m', 'pytest', '-p', 'pytest_asyncio.plugin', '-p', 'anyio.pytest_plugin', '-q', *tests], output=log, check=False)
         if result.returncode:
             raise RuntimeError(f'Backend suite failed; see {self.output / "backend-pytest.log"}')
-        print('Complete backend suite passed on its isolated CI-equivalent database.', flush=True)
+        print(('Selected backend regressions' if tests else 'Complete backend suite') + ' passed on its isolated CI-equivalent database.', flush=True)
 
     def python(self, environment, arguments, log_name):
         name = f'elettra-integration-task-{uuid.uuid4().hex[:12]}'
@@ -319,7 +319,14 @@ def main():
     parser.add_argument('--frontend', type=Path, default=ROOT.parent / 'frontend')
     parser.add_argument('--suite', choices=('backend', 'live', 'recovery', 'workspaces', 'all'), default='all')
     parser.add_argument('--output', type=Path, default=Path('/tmp') / f'elettra-integration-results-{uuid.uuid4().hex[:12]}')
+    parser.add_argument('--backend-test', action='append', default=[], help='Run selected repository tests in the same disposable CI database instead of the full backend suite.')
     args = parser.parse_args()
+    if args.backend_test and args.suite != 'backend':
+        parser.error('--backend-test requires --suite backend')
+    for spec in args.backend_test:
+        path = (ROOT / spec.split('::', 1)[0]).resolve()
+        if not path.is_relative_to(ROOT / 'tests') or path.suffix != '.py' or not path.is_file():
+            parser.error('--backend-test accepts existing Python files under tests/')
     checks = IsolatedChecks(args.output.resolve(), args.backend_image, args.frontend_image)
     print(f'Integration evidence: {checks.output}', flush=True)
     def interrupted(signum, frame):
@@ -328,7 +335,7 @@ def main():
     try:
         checks.database()
         if args.suite in ('backend', 'all'):
-            checks.backend_suite()
+            checks.backend_suite(args.backend_test)
         if args.suite in ('live', 'recovery', 'workspaces', 'all'):
             checks.live(args.frontend.resolve(),recovery=args.suite=='recovery',workspaces=args.suite=='workspaces')
     finally:
