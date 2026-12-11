@@ -8,6 +8,12 @@ activation is added by the storage step. The separate
 [step 3 mail service](email-verification-mail.md) builds on these foundations.
 The frontend is unchanged.
 
+Step 4's [personal workspace contract](personal-workspaces-contract.md) revises
+the target account model and implementation sequence. This page records the
+unchanged step 2 schema: its agency references, bindings and grants need explicit
+workspace adaptation in step 13. Registration's company will designate the
+first personal workspace, not an exclusive account affiliation.
+
 ## Existing databases and the legacy boundary
 
 Apply the incremental migration as the migration owner, after schema 017, during
@@ -26,11 +32,11 @@ Reapplication preserves populated verification tables and never classifies
 users added after that boundary as legacy. A partial set of tables is rejected
 and rolled back. SQL guards prevent inserting another legacy exemption after
 the initial snapshot or rewriting an existing one. Runtime groups cannot create
-an operator exemption; that remains an explicit operator workflow for step 5.
+an operator exemption; that remains an explicit operator workflow for step 15.
 The ordinary API/worker/maintenance principals must not own these tables or guards.
 
 Do not deploy this partial feature or apply 018 to the live stack yet. Until
-step 4, the existing registration endpoint still creates ordinary users without
+step 14, the existing registration endpoint still creates ordinary users without
 verification metadata. The eventual cutover must prevent old registration
 handlers from creating users between the snapshot and the new mandatory
 completion flow. Never rerun the migration to grandfather those later users.
@@ -97,7 +103,8 @@ can be removed before the original deadline. Pending secrets can be cleared afte
 request cascades only into its new mail/proof children; deleting a real user
 can remove its verification records without blocking account deletion. There
 is no reverse cascade from verification storage into users or business data.
-Step 3 will implement the scheduled bounded cleanup; no cleanup job starts here.
+Step 3 implements bounded cleanup commands; scheduling remains a later deployment
+task. No cleanup service starts as a result of this documentation.
 
 ## Restricted NOLOGIN groups
 

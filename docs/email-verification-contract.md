@@ -1,34 +1,42 @@
-# Email verification contract (step 1)
+# Email verification contract (steps 1 and 4)
 
-Status: implementation contract, recorded on 2026-12-10 on the paired
-`feat/email-verification` branches. Step 1 defined this contract; step 2 adds the
+Status: implementation contract, recorded on 2026-12-10 and revised on 2026-12-11
+on the paired `feat/email-verification` branches. The
+[personal workspace contract](personal-workspaces-contract.md) supersedes the
+original single-agency account assumption and contains the current 20-step
+implementation sequence. Step 1 defined this contract; step 2 adds the
 [optional storage foundations](email-verification-storage.md), migration 018,
 ORM/grants and read-only preflight checks. Step 3 adds the
 [verification mail service](email-verification-mail.md), with separate settings,
 envelopes, templates, worker and maintenance. No verification endpoint,
 activation or deployment is implemented yet. Existing registration, login,
 [password recovery](password-recovery-contract.md) and supervisor behavior are
-unchanged until the later implementation steps are complete.
+unchanged until the later implementation steps are complete. Step 4 changes
+documentation only; existing storage/bindings still require adaptation in step 13.
 
 ## Account model and compatibility
 
-Keep one ordinary account associated with one transport agency and one normalized
-email identifying at most one account. An individual working for two agencies
-needs two accounts with distinct deliverable addresses; configured mailbox aliases
-are acceptable. Preserve the existing strip/casefold identity convention. Do not
-collapse provider-specific aliases, remove plus tags or equate dotted addresses.
-Verification proves mailbox control, not employment or authority over an agency.
-Public registration continues to grant only `analyst`.
+Keep one personal account with one normalized email identifying at most one
+account. An ordinary account can own several private workspaces, initially at
+most one per transport company. Two users of the same company have separate
+workspaces and no shared private data. Working with another company requires
+adding a personal workspace through authenticated Settings, not another account
+or mailbox alias. Preserve strip/casefold email identity without collapsing
+provider-specific aliases, plus tags or dotted addresses. Verification proves
+mailbox control, not employment, company administration or access to another
+user's workspace. Public registration continues to grant only `analyst`.
 
 The global supervisor remains an explicit, operator-provisioned, read-only role
-with no current agency. Verification never promotes a user, widens permissions,
-changes an existing affiliation or creates a global analyst.
+with no ordinary workspace. Verification never promotes a user, widens
+permissions or grants global access. Workspace selection is separate from account
+identity, role and credential generation; it must not invalidate verification or
+recovery links. See the [request-context boundary](personal-workspaces-contract.md#request-authorization-and-switching).
 
 | State | Meaning | Access |
 | --- | --- | --- |
 | `registration_pending` | A bounded registration intent awaiting mailbox proof and completion; not an authenticated `users` account | Public confirmation/reissue flow only |
-| `verified_active` | A real account with a recorded verification time for its current email | Existing role/ownership/session rules |
-| `legacy_active` | An account present at the migration boundary, explicitly exempted from mandatory initial verification | Existing access and password recovery preserved |
+| `verified_active` | A real account with a recorded verification time for its current email | Account role/session rules and owned-workspace checks |
+| `legacy_active` | An account present at the migration boundary, explicitly exempted from mandatory initial verification | Existing eligible access and recovery, with workspace isolation |
 | `email_change_pending` | A proposed new address attached to an existing active account | The current address and account remain active until confirmation |
 | `expired` / `consumed` / `invalidated` | Terminal registration/proof states, not new user roles | No authority to activate or alter an account |
 
@@ -36,12 +44,16 @@ These are logical states; [step 2 storage](email-verification-storage.md) define
 their initial SQL representation. In
 particular, a pending public registration must not create a usable user, reserve
 an email permanently, own resources or issue a session. Successful confirmation
-creates the real user and marks the current email verified in one transaction.
+creates the real user, marks the current email verified and creates the first
+personal workspace in one transaction. Adding a later workspace does not create
+another identity or require another mailbox proof.
 
 Migration must explicitly classify existing users as `legacy_active`, without
 inventing a verification timestamp. Preserve their UUIDs, password hashes, roles,
-agencies, sessions, supervision provenance and all saved/running work. Never
-rewrite emails, merge users, reseed data or infer verification from old logins.
+legacy agency evidence, sessions, supervision provenance and all saved/running
+work. The separate workspace migration follows the
+[preflight and exception policy](personal-workspaces-contract.md#migration-preflight-and-exception-policy).
+Never rewrite emails, merge users, reseed data or infer verification from old logins.
 An ambiguous legacy normalized-email match requires operator resolution; it must
 not select an arbitrary account for a link or grant new authority.
 
@@ -52,17 +64,20 @@ feature flag, a role change or disabling mail delivery.
 
 ## Registration and confirmation journey
 
-1. Enter name, email and agency, choose a language and complete Turnstile.
+1. Enter name, email and proposed first company, choose a language and complete
+   Turnstile.
 2. Accept a registration intent and durable delivery job; show **Check your
    email** with a conditional receipt. No account/session is granted yet.
 3. Send a verification link valid for **24 hours from request acceptance**.
 4. Opening the link displays a completion form, without consuming the proof.
    Show the proved email as read-only. Ask the user to review/edit the name and
-   agency and choose the password and confirmation on this page.
+   first company and choose the password and confirmation on this page.
 5. Explicit submission checks the proof and current account/agency state,
-   validates the password and atomically creates the verified analyst account.
+   validates the password and atomically creates the verified analyst account
+   and its first personal workspace.
 6. Show completion and offer normal login. Do not log in automatically or replace
-   an unrelated browser session.
+   an unrelated browser session. After login, additional companies are added
+   through Settings without another email verification or password.
 
 The final password is chosen only after mailbox proof. Do not send or persist an
 initial password in the pending registration or mail payload. The target
@@ -79,7 +94,11 @@ The email must explain that an unsolicited request can be ignored.
 
 ## Target public API
 
-These contracts describe future behavior, not endpoints implemented by the storage step.
+These contracts describe target steps 14/15, not endpoints implemented by
+the storage/mail steps. In registration/context/completion, `company_id` denotes
+the proposed first workspace's company, not exclusive account affiliation or
+an authenticated active-workspace selector.
+
 All request models forbid extra fields, bound body/field sizes and redact secret
 validation inputs. Language is `en`, `de`, `fr` or `it`, defaulting to `en`.
 Public operations do not use an attached bearer credential to choose the target.
@@ -91,12 +110,12 @@ responses. No public endpoint exposes account existence or delivery status.
 | `GET /auth/email-verification/config` | No body or email | 200, nonsecret booleans `registration_enabled`, `resend_enabled`, `confirmation_enabled` |
 | `POST /auth/register` | `full_name`, `email`, `company_id`, `language`, `captcha_token`; no password or role | 202, `{"status":"accepted"}` |
 | `POST /auth/email-verification/resend` | `email`, `language`, `captcha_token` | Same conditional 202 receipt |
-| `POST /auth/email-verification/context` | `token` | 200, proved email and editable name/agency suggestions, no credential or role choice |
+| `POST /auth/email-verification/context` | `token` | 200, proved email and editable name/first-company suggestions, no credential or role choice |
 | `POST /auth/email-verification/confirm` | `token`, `full_name`, `company_id`, `new_password`, `confirm_password`, `language` | 200, `{"status":"completed"}` |
 
 Context and confirmation above concern public registration only. Email-change
 proofs have a separate purpose and bound user/target identity; they cannot be
-submitted to create a user or edit an unrelated account. Step 5 will document
+submitted to create a user or edit an unrelated account. Step 15 will document
 the authenticated email-change request and its purpose-specific confirmation
 alongside the profile/admin API changes before implementation.
 
@@ -112,7 +131,8 @@ For syntactically valid, admitted registration/resend requests, return the same
 202 body for a new/pending address and an already-active or otherwise ineligible
 address. Queue encrypted, indistinguishable job envelopes and silently discard
 ineligible jobs. No user query or delivery occurs after rejected CAPTCHA. Never
-replace an active account's password, role, name or agency through registration.
+replace an active account's password, role or name, alter its workspaces or add
+a workspace through anonymous registration.
 A 202 acknowledges durable acceptance, not inbox arrival.
 
 | HTTP | Code / behavior |
@@ -153,8 +173,9 @@ must not make the frontend fall back to unverified immediate registration.
   created; other proofs/intents become unusable without modifying that account.
 - Password validation is bounded; recheck proof lifetime and target agency
   eligibility after external validation and before committing. Bad input does
-  not spend a still-valid proof. Account creation, verification, proof consumption,
-  sibling invalidation and successful audit commit or roll back together.
+  not spend a still-valid proof. Account and initial workspace creation,
+  verification, proof consumption, sibling invalidation and successful audit
+  commit or roll back together.
 - Lost acknowledgement after commit does not authorize a second activation.
   A replay receives the generic invalid-proof error; normal login resolves the
   completed outcome. Failure to deliver a later notice never undoes activation.
@@ -200,7 +221,8 @@ bypass admission or email verification.
 
 Existing verified/legacy accounts keep the current recovery flow. A password
 reset updates only the eligible account's password and sessions; it cannot
-create an account, approve a pending registration or change email/agency/role.
+create an account, approve a pending registration, change email/role, or add,
+move or reassign a workspace.
 Pending registration addresses receive the same public recovery receipt as
 unknown ones, without a reset link. Verification and reset proofs are rejected
 by the other operation even if delivered to the same mailbox.
@@ -213,17 +235,24 @@ An anonymous registration or resend cannot initiate or overwrite this change.
 
 Bind email-change proof to the existing UUID, original address, target address
 and current credential/authorization generation. A password reset, conflicting
-email change, deletion or role/agency transition invalidates stale authority.
+email change, deletion or authorization-role transition invalidates stale
+authority. Adding/selecting another owned workspace is not such a transition.
+Step 13 adapts the current company/generation bindings with explicit handling
+of outstanding pre-transition proofs; it must not weaken credential checks.
 Successful confirmation checks normalized target uniqueness, changes the email,
 records its verification, revokes affected sessions, invalidates old proofs/jobs
 and queues a notification to the old address in one audited transaction. It
 never reassigns user-owned resources. A prior verification cannot be copied to
-a different address, including through an agency-admin update.
+a different address, including through an explicitly authorized administrative
+update. It applies to the account across all its personal workspaces.
 
 Admin-created ordinary accounts use a mailbox-proof invitation/completion path;
 an admin cannot mark them verified or legacy. Public confirmation cannot change
-the invitation's authorized role/agency, and acceptance must revalidate that the
-inviter still has the relevant administrative authority. Global supervisors
+the invitation's authorized account role/initial-company choice. Acceptance
+creates a separate recipient-owned initial workspace and must revalidate the
+inviter's explicit administrative scope. Merely owning/selecting a workspace
+for the same company grants no authority over other accounts. The invitation
+does not provide access to the inviter's workspace. Global supervisors
 remain operator-provisioned; new provisioning must explicitly distinguish
 mailbox-proved verification from an audited operator exemption. Never label an
 operator exemption as a completed email proof. Existing supervisors retain the
@@ -231,10 +260,11 @@ migration-bound legacy behavior and their current inspection-only permissions.
 
 ## Configuration and deployment boundary
 
-Use a dedicated opt-in `email_verification` configuration; all names and typed
-validation are to be implemented in later steps. Disabling/unconfigured mail
-must refuse new public registrations and reissues with 503; it must not fall
-back to immediately active accounts. Existing eligible users can still log in
+Use the dedicated opt-in `email_verification` configuration implemented in step 3;
+API activation and fail-closed routing remain target steps 14/15.
+Disabling/unconfigured mail must refuse new public registrations and reissues
+with 503; it must not fall back to immediately active accounts. Existing eligible
+users can still log in
 and use previously configured password recovery. Disabling reissues does not
 invalidate a committed, unexpired proof when confirmation dependencies are ready.
 
@@ -274,21 +304,18 @@ fragment scrubbing, duplicate submissions, navigation and unrelated sessions.
 Real-stack tests use only an owned isolated database, restricted API/worker
 identities, compiled frontend and Mailpit, with synthetic accounts. Include
 pre-registration hijacking, normalized-email races, wrong-purpose tokens,
-expired/deleted/changed agencies, legacy ambiguities, administrative invitation
-authority changes and recovery/email-change interleavings. Preserve all existing
+expired/deleted/changed initial companies, legacy ambiguities, administrative
+invitation authority changes, workspace switches during delivery/completion and
+recovery/email-change interleavings. Preserve all existing
 business rows, running jobs, legacy access and supervisor restrictions.
 
-| Step | Scope |
-| --- | --- |
-| 1 (contract) | Backend contract and README link; paired branches only |
-| 2 | Incremental storage, ORM, grants, catalogue/startup checks and preservation tests |
-| 3 | Purpose-separated mail jobs, templates, restricted worker and cleanup |
-| 4 | Pending registration, context, explicit completion and authentication boundaries |
-| 5 | Reissue/quotas, email changes, admin/operator creation and recovery coherence |
-| 6 | Frontend registration receipt/reissue and four-language copy |
-| 7 | Completion/password page, login/profile integration and safe proof lifecycle |
-| 8 | Owned real-stack integration, complete relevant suites, build and bundle gates |
-| 9 | User guide, API/configuration and coordinated deployment/rollback documentation |
+The original nine-step sequence is superseded by the
+[current combined implementation commits](personal-workspaces-contract.md#implementation-commits-and-acceptance):
+steps 1–3 are the existing foundations, step 4 revises the contract, steps 5–12
+prepare migration/workspace behavior, step 13 adapts mail/recovery, steps 14–17
+complete verification APIs/frontend, and steps 18–20 finish transition, validation
+and documentation. Historical step numbers in the separate password-recovery
+project remain that project's sequence.
 
 Work stays local. This contract does not authorize applying migrations to the
 running database, configuring institutional SMTP, sending real mail, pushing,

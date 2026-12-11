@@ -1,5 +1,13 @@
 # Password recovery contract (step 1)
 
+Workspace transition note (2026-12-11): this page records the existing recovery
+design and its own historical step sequence. The
+[personal workspace/account contract](personal-workspaces-contract.md) defines
+the new combined plan; its step 13 adapts recovery's existing company/generation
+bindings. Changing an active personal workspace must not invalidate a reset
+proof, change credentials, revive stale authority or move existing work. No
+recovery code or schema is changed by this documentation-only step.
+
 Status: implemented on paired backend/frontend branches `codex/password-recovery`.
 The [SQL foundations](password-recovery-storage.md), [mail service](password-recovery-mail.md),
 public APIs, audit, request/reset UI and permanent regression tests are present.

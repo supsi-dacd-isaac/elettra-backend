@@ -8,12 +8,19 @@ confirmation, invitations or profile changes to the new queue. The current
 registration endpoint and frontend are unchanged; do not deploy the partial
 feature or migrate the running application's database yet.
 
+The [step 4 workspace contract](personal-workspaces-contract.md) now defines one
+account with several private company workspaces and the revised 20-step plan.
+This page describes the unchanged step 3 implementation; step 13 will adapt
+its agency/credential bindings and invitation authority. Workspace selection
+must not mutate credentials or invalidate verification/recovery links.
+
 ## Configuration and private values
 
 Use an `email_verification` YAML section or the variables below. The flag
 defaults to false, independently of password recovery. Existing installations
 need no new secrets while disabled. Enabling these settings configures the mail
-service; API activation and fail-closed public endpoints arrive in step 4.
+service; target registration activation is step 14 and remaining account flows
+are step 15 in the revised plan.
 
 | Variable | Meaning |
 | --- | --- |
