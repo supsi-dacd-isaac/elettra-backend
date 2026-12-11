@@ -1,18 +1,9 @@
-# Email verification contract (steps 1 and 4)
+# Email verification and account access
 
-Status: implementation contract, recorded on 2026-12-10 and revised on 2026-12-11
-on the paired `feat/email-verification` branches. The
-[personal workspace contract](personal-workspaces-contract.md) supersedes the
-original single-agency account assumption and contains the current 20-step
-implementation sequence. Step 1 defined this contract; step 2 adds the
-[optional storage foundations](email-verification-storage.md), migration 018,
-ORM/grants and read-only preflight checks. Step 3 adds the
-[verification mail service](email-verification-mail.md), with separate settings,
-envelopes, templates, worker and maintenance. No verification endpoint,
-activation or deployment is implemented yet. Existing registration, login,
-[password recovery](password-recovery-contract.md) and supervisor behavior are
-unchanged until the later implementation steps are complete. Step 4 changes
-documentation only; existing storage/bindings still require adaptation in step 13.
+The paired backend and frontend implement registration, invitations, email changes
+and account recovery across personal company workspaces. Operators can pause new
+requests while existing proofs remain valid. See the [workspace documentation](personal-workspaces-contract.md)
+and [coordinated deployment guide](workspace-verification-rollout.md).
 
 ## Account model and compatibility
 
@@ -79,11 +70,9 @@ feature flag, a role change or disabling mail delivery.
    an unrelated browser session. After login, additional companies are added
    through Settings without another email verification or password.
 
-The final password is chosen only after mailbox proof. Do not send or persist an
-initial password in the pending registration or mail payload. The target
-registration form therefore moves its password fields to the completion page.
-This is a coordinated request/response change from today's `/auth/register`,
-which accepts a password and immediately returns a user profile.
+The recipient chooses a password on the completion page. The pending request
+and email contain the proposed name and company. Only explicit confirmation
+creates the account and its first workspace.
 
 This prevents pre-registration hijacking: an attacker requesting a link for
 someone else's email cannot choose credentials that become valid when the
@@ -92,12 +81,10 @@ confirmed account attributes. Confirmation requires explicit review and password
 entry; a mail scanner, GET, preview or context lookup cannot create an account.
 The email must explain that an unsolicited request can be ignored.
 
-## Target public API
+## Public API
 
-These contracts describe target steps 14/15, not endpoints implemented by
-the storage/mail steps. In registration/context/completion, `company_id` denotes
-the proposed first workspace's company, not exclusive account affiliation or
-an authenticated active-workspace selector.
+In registration and confirmation, `company_id` selects the first workspace's company.
+Authenticated business requests identify the active workspace through a separate header.
 
 All request models forbid extra fields, bound body/field sizes and redact secret
 validation inputs. Language is `en`, `de`, `fr` or `it`, defaulting to `en`.
@@ -113,11 +100,16 @@ responses. No public endpoint exposes account existence or delivery status.
 | `POST /auth/email-verification/context` | `token` | 200, proved email and editable name/first-company suggestions, no credential or role choice |
 | `POST /auth/email-verification/confirm` | `token`, `full_name`, `company_id`, `new_password`, `confirm_password`, `language` | 200, `{"status":"completed"}` |
 
-Context and confirmation above concern public registration only. Email-change
-proofs have a separate purpose and bound user/target identity; they cannot be
-submitted to create a user or edit an unrelated account. Step 15 will document
-the authenticated email-change request and its purpose-specific confirmation
-alongside the profile/admin API changes before implementation.
+For an invitation use `POST /api/v1/agency/users/` as a scoped administrator
+with `email`, `full_name`, `company_id`, optional ordinary `role` and `language`.
+The recipient uses `POST /auth/invitation/context` and `/auth/invitation/confirm`.
+The company and role are fixed by the invitation. For an address change, send
+`email`, `current_password` and optional `language` to authenticated
+`POST /auth/email-change/request`, then send the proof in the body to
+`POST /auth/email-change/context` and `/auth/email-change/confirm`.
+Confirmation revokes the account's sessions. A valid previous mailbox receives
+a notice. If a legacy login identifier has no valid mailbox syntax, the worker
+records the notice as discarded and the user retains access via the verified replacement.
 
 Request ordering is schema validation, shared request quotas, server-side
 CAPTCHA, then bounded identity lookup and transactional intent/outbox/audit.
@@ -260,8 +252,7 @@ migration-bound legacy behavior and their current inspection-only permissions.
 
 ## Configuration and deployment boundary
 
-Use the dedicated opt-in `email_verification` configuration implemented in step 3;
-API activation and fail-closed routing remain target steps 14/15.
+Use the dedicated opt-in `email_verification` configuration and the matching frontend.
 Disabling/unconfigured mail must refuse new public registrations and reissues
 with 503; it must not fall back to immediately active accounts. Existing eligible
 users can still log in
@@ -277,8 +268,7 @@ Once the new storage is required, API/worker startup and readiness must validate
 the exact compatible catalogue, purpose vocabulary and restricted grants.
 Application processes never migrate or grant permissions automatically. Old
 workers/binaries that reject the expanded catalogue must not run alongside the
-new schema. Later steps must supply an explicit coordinated rollout and rollback
-runbook; rollback never drops account data or silently trusts pending identities.
+new schema. Follow the [coordinated rollout and rollback guide](workspace-verification-rollout.md).
 
 Local delivery uses non-relaying Mailpit and official Turnstile test keys. Real
 staging/production require their own matching Turnstile mode/keys/hostnames,

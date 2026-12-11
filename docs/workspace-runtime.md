@@ -69,6 +69,8 @@ metadata. Account logins and agency administration retain their account context.
 Use `scripts/test_supervision_schema.sh --workspace-runtime` for API, isolation
 and worker tests and `--workspace-legacy-main` for the pre-workspace application
 against the expanded schema. Both runners use disposable PostgreSQL data.
-Keep the feature disabled until the frontend supplies the workspace header and
-registration initializes the first workspace. Coordinate the application and
-database versions for any rollback after a second workspace receives data.
+Deploy the paired frontend with the workspace header and verified registration.
+Migration 023 finalizes account eligibility and protects the original agency
+reference. The [coordinated rollout guide](workspace-verification-rollout.md)
+describes when to enable workspace mode and how to preserve additional workspaces
+and outstanding mail during rollback.

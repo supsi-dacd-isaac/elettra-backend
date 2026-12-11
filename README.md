@@ -166,26 +166,13 @@ restricted persistent worker. Public request/confirmation APIs, audit and the
 paired frontend are implemented. See the [verification guide](docs/password-recovery-tests.md)
 and [later rollout sequence](docs/password-recovery-rollout.md).
 
-The [email verification contract](docs/email-verification-contract.md) defines
-mailbox proof before completing new public registrations, explicit compatibility
-for existing accounts, and separate verification/recovery authority. The
-[optional storage foundations](docs/email-verification-storage.md) add migration
-018, ORM, restricted groups and read-only startup/readiness checks. The
-[verification mail service](docs/email-verification-mail.md) adds separate opt-in
-settings, encrypted delivery, localized messages and restricted worker/cleanup
-commands. Public flows and activation remain later steps; registration is unchanged.
+New users confirm their mailbox, review their first company and choose their
+password before the backend creates the account and its personal workspace.
+Existing users keep their credentials. Additional companies can be added in
+Settings, and each owner has a separate workspace for each selected company.
+See the [account API](docs/email-verification-contract.md), [workspace API](docs/workspace-runtime.md)
+and [coordinated migration, configuration and rollback guide](docs/workspace-verification-rollout.md).
 
-The [personal workspace and account documentation](docs/personal-workspaces-contract.md)
-revises that target: one account can work with several companies through separate
-private workspaces. It defines request/ownership boundaries, conservative legacy
-data handling and the current 20-step plan. Step 4 updates documentation only;
-workspace APIs and frontend are not implemented yet. The
-[step 5 preflight](docs/workspace-preflight.md) adds an explicit, read-only
-metadata assessment with aggregate diagnostics and optional private reports.
-The [step 6 workspace storage](docs/workspace-storage.md) supplies optional
-migration 019, typed resource associations, last-used preferences, restricted
-groups and compatible catalogue checks. The [step 7 backfill](docs/workspace-backfill.md) adds an
-operator-only journal and a resumable command to populate initial workspaces.
 Schema installation alone leaves workspace data empty.
 
 The [supervision and activity audit contract](docs/supervision-contract.md)

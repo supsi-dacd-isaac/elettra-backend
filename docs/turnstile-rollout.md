@@ -117,8 +117,11 @@ environment modes, a remote database/upstream, leaked frontend secrets, or an
 The check:
 
 1. Verifies the frontend runtime config and backend schema through nginx.
-2. Rejects registration with missing/invalid tokens, then registers one uniquely
-   named temporary analyst account under an existing local agency.
+2. Rejects registration with missing/invalid tokens, then requests a link for a unique
+   temporary address. With the local verification worker and Mailpit running,
+   it reads the proof from the inbox, confirms an analyst account and verifies
+   its first login. The default inbox port is 18025. Override it with
+   `VERIFICATION_TEST_INBOX_PORT` when the local binding differs.
 3. Verifies a real password login, JWT-backed `/auth/me`, three incorrect
    passwords, mandatory CAPTCHA even with the correct password, invalid CAPTCHA,
    verified success, and subsequent login without CAPTCHA after the reset.

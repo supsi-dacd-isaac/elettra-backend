@@ -1,16 +1,9 @@
-# Personal workspaces and account lifecycle (step 4)
+# Personal workspaces and account lifecycle
 
-Status: target implementation contract, revised on 2026-12-11 on the paired
-`feat/email-verification` branches. This documentation-only step replaces the
-single-agency account assumption and the implementation sequence in the original
-[email verification contract](email-verification-contract.md). Steps 1–3 remain
-the existing verification foundations; their storage and mail code still require
-the workspace adaptations described below. No workspace schema, preflight
-command, API, frontend, migration execution or feature activation is implemented
-by step 4. The [step 5 preflight](workspace-preflight.md) is now implemented
-separately; its complete report is not permission to migrate or expose data.
-The [step 6 storage expansion](workspace-storage.md) prepares empty workspace
-tables and exact schema/grant checks. The [step 7 backfill](workspace-backfill.md) implements initial population and a durable record of legacy exceptions.
+An account owns one private workspace per selected transport company. This page
+records the implementation sequence, ownership rules and treatment of legacy
+data. See the [operator deployment guide](workspace-verification-rollout.md)
+and [workspace API](workspace-runtime.md).
 
 ## Account, company and personal workspace
 
@@ -234,20 +227,12 @@ metadata and explicitly specified schema changes are expected migration effects.
 Reject unexplained differences using typed original-column fingerprints and
 explicit allowlists for intended metadata changes, not blanket exclusions.
 
-The old `users.company_id` FK has `ON DELETE CASCADE` into the account. Final
-transition must remove the assumption that deleting one agency can delete a
-multi-workspace identity and all its other work. Define safe account/workspace/
-agency deletion relationships explicitly; adding the Settings selector does not
-introduce workspace deletion in this iteration. Preserve historical snapshots
-independently of current catalogue/account existence.
-
-Step 18 retires single-agency dependencies only after scoped APIs, workers,
-frontend and mail/recovery adaptations are ready. Existing exact catalogue
-validators can reject additive changes: compatibility must be tested, not assumed.
-Update canonical/init SQL, incremental migrations, grants, guards, validators,
-packaging and runtime checks coherently at their implementation steps. Determine
-the next migration identifier from the repository then; this contract assigns
-no new SQL file or live schema version.
+Migration 023 replaces the original cascading `users.company_id` foreign key
+with `users_initial_agency_fkey` using `ON DELETE RESTRICT`. The stored
+affiliation preserves historical identity, existing administrator scope and
+credential bindings. Historical snapshots keep their own agency evidence.
+The settings screen supports adding a company. Deleting a workspace is outside
+the scope of this release.
 
 After several workspaces contain data, an old user-only backend may mix their
 private contents. Rollback therefore requires a compatible workspace-aware implementation
@@ -257,15 +242,13 @@ through a documented, tested rollback. No partial feature is a release candidate
 
 ## Verification and recovery adaptations
 
-Keep the [step 2 storage](email-verification-storage.md) and
-[step 3 mail transport](email-verification-mail.md), purpose separation, quotas,
-24-hour verification lifetime, 15-minute reset lifetime and bounded delivery.
-In step 13 adapt their agency/credential bindings, SQL guards, effective grants,
-catalogue probes and tests to account/workspace separation. In particular,
-`users.password_recovery_generation` and HMAC bindings currently include
-`company_id`; selection must not mutate that field or revive/invalidate proofs.
-Choose explicit version/compatibility handling for outstanding pre-transition
-proofs and encrypted jobs. Never silently accept a weaker old binding.
+The [verification storage](email-verification-storage.md) and
+[mail transport](email-verification-mail.md) separate account verification and
+password recovery. Verification lasts 24 hours and recovery lasts 15 minutes.
+Both use the stored account UUID, current identity and credential generation.
+The original affiliation stays in the version 1 credential binding. A workspace
+switch leaves these values intact, so encrypted jobs and links accepted before
+cutover keep their original authority and deadlines.
 
 Email verification attests to the account's current address. Adding a workspace
 does not copy legacy/verified status to another identity, require a new proof or
@@ -294,16 +277,16 @@ databases; they do not authorize applying them to the running application.
 | 8, completed | Backend | Owned workspace APIs, request context and controlled administrative scope |
 | 9, completed | Backend | Private operational data and auxiliary-trip isolation, preserving common catalogues |
 | 10, completed | Backend | Simulations/results/background jobs, audit and supervisor context |
-| 11 | Frontend | Company selector, cache/draft/request lifecycle and independent tab contexts |
-| 12 | Frontend | Settings company list and personal workspace addition |
-| 13 | Backend | Verification/recovery binding, worker, schema/grant and compatibility adaptations |
-| 14 | Backend | Pending registration/context/completion and atomic first workspace |
-| 15 | Backend | Reissue/quotas, email change, administrative creation and account recovery coherence |
-| 16 | Frontend | Registration receipt/reissue, first-company choice and four-language copy |
-| 17 | Frontend | Password/completion/profile flow and safe in-memory proof lifecycle |
-| 18 | Backend | Coordinated final transition, retired single-company dependencies and compatible rollback |
-| 19 | Both | Isolated migration/preservation/integration tests, complete relevant suites, build and bundle gates |
-| 20 | Both | User guide, API/configuration, legacy-exception and coordinated rollout/rollback documentation |
+| 11, completed | Frontend | Company selector, cache/draft/request lifecycle and independent tab contexts |
+| 12, completed | Frontend | Settings company list and personal workspace addition |
+| 13, completed | Backend | Verification/recovery binding, worker, schema/grant and compatibility adaptations |
+| 14, completed | Backend | Pending registration/context/completion and atomic first workspace |
+| 15, completed | Backend | Reissue/quotas, email change, administrative creation and account recovery coherence |
+| 16, completed | Frontend | Registration receipt/reissue, first-company choice and four-language copy |
+| 17, completed | Frontend | Password/completion/profile flow and safe in-memory proof lifecycle |
+| 18, completed | Backend | Coordinated final transition, retired single-company dependencies and compatible rollback |
+| 19, completed | Both | Isolated migration/preservation/integration tests, complete relevant suites, build and bundle gates |
+| 20, completed | Both | User guide, API/configuration, legacy-exception and coordinated rollout/rollback documentation |
 
 Acceptance includes two owners of the same company remaining isolated, one user
 switching companies, concurrent additions, tampered/absent context, cross-workspace
@@ -320,7 +303,19 @@ CPUs. Frontend browser tests without a backend keep a deterministic
 Documentation-only step 4 checks links and consistency rather than rerunning
 application suites or adding tests that merely assert wording.
 
-Work remains local. No migration of the running DB, service lifecycle change,
-institutional mail setup/send, push, release tag, RC or deployment is performed
-or authorized by this documentation step. Keep secrets and private reports out
-of Git and build/release artifacts.
+### Local verification on 11 December 2026
+
+| Gate | Result |
+| --- | --- |
+| Complete backend suite, disposable PostgreSQL 18 | 2,652 passed, 74 skipped |
+| Migration and account compatibility | PostgreSQL 16 and 18 exercised. The cutover preserves the existing session and original bus, and refuses an incomplete initial workspace assignment |
+| Compiled frontend, API, restricted SQL role and Mailpit | Registration, delivery, confirmation, login, adding and switching company passed on PostgreSQL 16 and 18 |
+| Existing live integration suites | 20 CAPTCHA/supervision checks and 6 password-recovery checks passed across desktop and mobile |
+| Frontend unit suite and build | 1,200 passed. Production and local builds succeeded. All 19 guide checks passed after the documentation update |
+| Source browser suite | 1,650 collected. On the full run, 1,573 passed directly, 4 passed after retry, 1 failed and 72 were skipped. The corrected profile fixture and all retry cases passed in a targeted 10-case rerun |
+| Compiled browser suite | 262 collected. On the full run, 260 passed directly, 1 passed after retry and 1 failed. Both navigation checks passed after synchronizing their assertions with the requested data, including four corresponding source cases |
+
+The browser suites recorded zero unexpected API proxy connection failures.
+All checks used synthetic data and local test services. Private staging and
+production rehearsals, institutional SMTP, release candidates and deployment
+remain separate operator steps. [Coordinated rollout and rollback](workspace-verification-rollout.md)

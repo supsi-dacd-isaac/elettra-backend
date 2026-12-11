@@ -62,9 +62,14 @@ DSN. No test-only HTTP write endpoint is added.
 
 ## What crosses the actual stack
 
-The 18 desktop/mobile cases cover:
+For enabled registration use `bash scripts/test_verification_stack.sh`. It
+exercises the paired compiled frontend, restricted API, PostgreSQL, verification
+worker and Mailpit through account completion and selection of a second workspace.
+[Verification deployment and tests](workspace-verification-rollout.md)
 
-- CAPTCHA-required registration, rejected tokens, three durable failed logins,
+The 20 desktop/mobile cases cover the following paths.
+
+- Closed registration when email verification is disabled, three durable failed logins,
   challenged login through the UI, and reset of the failure window after success.
 - A supervisor login through the compiled UI, real user/session/agency lists,
   agency filters, and saved predictions, optimizations, annual analyses, all six

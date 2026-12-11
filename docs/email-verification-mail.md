@@ -1,30 +1,22 @@
-# Email verification mail service (step 3)
+# Email verification mail service
 
-The [verification contract](email-verification-contract.md) and
-[schema 018](email-verification-storage.md) now have typed opt-in settings,
-authenticated encrypted envelopes, four-language text/HTML messages and a
-separate delivery/maintenance command. This step does not wire registration,
-confirmation, invitations or profile changes to the new queue. The current
-registration endpoint and frontend are unchanged; do not deploy the partial
-feature or migrate the running application's database yet.
-
-The [step 4 workspace contract](personal-workspaces-contract.md) now defines one
-account with several private company workspaces and the revised 20-step plan.
-This page describes the unchanged step 3 implementation; step 13 will adapt
-its agency/credential bindings and invitation authority. Workspace selection
-must not mutate credentials or invalidate verification/recovery links.
+The API queues encrypted intents for registration, address changes and agency
+invitations. The worker delivers purpose-bound links. Confirmation checks the
+account and its recorded authority independently of the workspace selected in a
+browser tab. [Account API](email-verification-contract.md) · [Deployment guide](workspace-verification-rollout.md)
 
 ## Configuration and private values
 
 Use an `email_verification` YAML section or the variables below. The flag
 defaults to false, independently of password recovery. Existing installations
-need no new secrets while disabled. Enabling these settings configures the mail
-service; target registration activation is step 14 and remaining account flows
-are step 15 in the revised plan.
+need no new secrets while disabled. Enable personal workspaces and apply migration 023 before accepting requests.
 
 | Variable | Meaning |
 | --- | --- |
 | `EMAIL_VERIFICATION_ENABLED` | Explicit mail-service opt-in; default false. |
+| `EMAIL_VERIFICATION_ACCEPT_REQUESTS` | Accept new intents and resends. Set false while leaving the service enabled to drain and confirm outstanding requests. |
+| `EMAIL_VERIFICATION_REQUEST_GLOBAL_LIMIT` / `EMAIL_VERIFICATION_CONFIRM_GLOBAL_LIMIT` | Delivery intents and proof attempts per hour, default 300 and 1000. |
+| `EMAIL_VERIFICATION_REQUEST_COOLDOWN_SECONDS` | Minimum interval between resend requests for one email, default 60 seconds. |
 | `EMAIL_VERIFICATION_MODE` | `local`, `staging` or `production`. |
 | `EMAIL_VERIFICATION_PUBLIC_BASE_URL` | Fixed frontend URL ending `/elettra/`; HTTP loopback allowed locally, HTTPS required otherwise. No query, fragment or embedded credentials. |
 | `EMAIL_VERIFICATION_ENCRYPTION_KEYS` | Secret JSON map of version identifiers to base64-encoded 32-byte random AES keys. |
@@ -72,7 +64,7 @@ cannot be used as a password-reset digest. Their HMAC binds request identity,
 email, purpose, target/inviter/agency, role, credential generation, key version
 and original timestamps. Changes to the bound account or inviter authority are
 checked during preparation and again immediately before SMTP. Confirmation
-must independently recheck all authority in its transaction in later steps.
+independently rechecks authority in its own transaction.
 
 Messages support English, Italian, French and German with plain text and HTML:
 
@@ -84,9 +76,7 @@ Messages support English, Italian, French and German with plain text and HTML:
 | `email_changed_notice` delivery kind | No link | Notify the previous mailbox of a completed address change, without a token or replacement address. |
 
 All links expire at the request's original acceptance plus 24 hours. Retries
-and later jobs attached to that request inherit the same expiry. The three
-frontend routes and corresponding API flows are contracts for later steps;
-templates do not make those routes operational yet.
+and later jobs attached to that request inherit the same expiry. The frontend captures the fragment in memory and removes it from the address bar.
 
 ## Worker and maintenance
 

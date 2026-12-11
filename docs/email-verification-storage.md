@@ -1,18 +1,9 @@
-# Email verification storage (step 2)
+# Email verification storage
 
-Migration `018_email_verification.sql`, the ORM mappings and read-only catalogue
-checks implement the storage portion of the
-[verification contract](email-verification-contract.md). No mail sender,
-verification endpoint, registration replacement, authentication gate or feature
-activation is added by the storage step. The separate
-[step 3 mail service](email-verification-mail.md) builds on these foundations.
-The frontend is unchanged.
-
-Step 4's [personal workspace contract](personal-workspaces-contract.md) revises
-the target account model and implementation sequence. This page records the
-unchanged step 2 schema: its agency references, bindings and grants need explicit
-workspace adaptation in step 13. Registration's company will designate the
-first personal workspace, not an exclusive account affiliation.
+Migration 018 introduces the evidence, pending requests, tokens and outbox used
+by the API and worker. Migration 023 classifies intervening legacy accounts once,
+checks existing evidence and finalizes the agency reference. Both operations
+preserve existing work. [Coordinated rollout](workspace-verification-rollout.md)
 
 ## Existing databases and the legacy boundary
 
@@ -140,7 +131,7 @@ verification payloads, account emails, proof digests or mail contents.
 - **Explicit enabled preflight:** `validate_supervision_schema(...,
   email_verification_enabled=True)` additionally requires 018 and the API
   principal's effective rights. Step 3 adds typed mail-service configuration;
-  API activation and route wiring remain later steps.
+  The account API uses these grants for requests and confirmations.
 
 `validate_email_verification_storage(session, principal='api'|'worker'|'maintainer')`
 supplies the separate service preflight. It rejects privilege escalation through
