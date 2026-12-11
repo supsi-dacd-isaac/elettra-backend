@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import uvicorn
 import textwrap
-from app.routers import workspaces, shift_planner, agency, auth, password_recovery, economic, environmental, gtfs, simulation, supervision, user as user_router, yearly_analysis
+from app.routers import workspaces, shift_planner, agency, auth, email_verification, password_recovery, economic, environmental, gtfs, simulation, supervision, user as user_router, yearly_analysis
 from app.core.auth import require_admin
 from app.core.config import get_cached_settings, validate_runtime_secrets
 from app.core.auth_attempts import validate_auth_attempts_schema
@@ -431,7 +431,7 @@ async def lifespan(app: FastAPI):
         await release_session.execute(text("SELECT 1"))
         await validate_elevation_jobs_schema(release_session)
         await validate_auth_attempts_schema(release_session)
-        await validate_supervision_schema(release_session, **({'password_recovery_enabled':True} if settings.password_recovery.enabled else {}))
+        await validate_supervision_schema(release_session, **({'password_recovery_enabled':True} if settings.password_recovery.enabled else {}), **({'email_verification_enabled':True} if settings.email_verification.enabled else {}))
         if settings.personal_workspaces_enabled:
             await validate_workspace_storage(release_session, principal="api")
             await validate_workspace_policies(release_session)
@@ -578,6 +578,7 @@ async def supervision_cache_control(request, call_next):
 
 
 app.include_router(supervision.router, prefix='/api/v1/supervision', tags=['Supervision'])
+app.include_router(email_verification.router, prefix="/auth", tags=["Email verification"])
 app.include_router(auth.router, prefix="/auth", tags=["Authentication"])
 app.include_router(password_recovery.router, prefix="/auth/password-reset", tags=["Password recovery"])
 app.include_router(workspaces.router, prefix="/api/v1/workspaces", tags=["Workspaces"])
@@ -723,7 +724,7 @@ async def readiness_check(response: Response):
             result.fetchone()
             await validate_elevation_jobs_schema(session)
             await validate_auth_attempts_schema(session)
-            await validate_supervision_schema(session, **({'password_recovery_enabled':True} if settings.password_recovery.enabled else {}))
+            await validate_supervision_schema(session, **({'password_recovery_enabled':True} if settings.password_recovery.enabled else {}), **({'email_verification_enabled':True} if settings.email_verification.enabled else {}))
             if settings.personal_workspaces_enabled:
                 await validate_workspace_storage(session, principal="api")
                 await validate_workspace_policies(session)

@@ -11,7 +11,7 @@ from app.core.password_recovery_config import (
 
 VERIFICATION_ENV_PATHS = {
     **{f'EMAIL_VERIFICATION_{name.upper()}': (name,) for name in (
-        'enabled', 'mode', 'public_base_url', 'encryption_keys', 'binding_keys',
+        'enabled', 'accept_requests', 'mode', 'public_base_url', 'encryption_keys', 'binding_keys',
         'active_encryption_key', 'active_binding_key', 'worker_database_url',
         'maintenance_database_url', 'request_global_limit', 'confirm_global_limit',
         'request_cooldown_seconds',
@@ -29,6 +29,7 @@ class EmailVerificationSettings(PasswordRecoverySettings):
     The inherited request/confirm budgets are reserved for steps 4/5. They do
     not start public endpoints, delivery, maintenance or application migrations.
     """
+    accept_requests: bool = True
     worker_database_url: SecretStr | None = Field(default=None, exclude=True, repr=False)
     maintenance_database_url: SecretStr | None = Field(default=None, exclude=True, repr=False)
 

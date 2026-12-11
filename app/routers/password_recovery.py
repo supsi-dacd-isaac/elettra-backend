@@ -15,6 +15,8 @@ from app.services.password_recovery import RecoveryLimiter,enqueue_request,confi
 
 
 class RecoveryRoute(APIRoute):
+    validation_code = "password_reset_validation"
+
     def get_route_handler(self):
         handler=super().get_route_handler()
         async def safe(request):
@@ -23,12 +25,12 @@ class RecoveryRoute(APIRoute):
                     body=bytearray()
                     async for chunk in request.stream():
                         if len(body)+len(chunk)>16384:
-                            raise HTTPException(413,detail={'code':'password_reset_validation','message':'Request is too large.'})
+                            raise HTTPException(413,detail={'code':self.validation_code,'message':'Request is too large.'})
                         body.extend(chunk)
                     request._body=bytes(body)
                 response=await handler(request)
             except RequestValidationError:
-                response=JSONResponse(status_code=422,content={'detail':{'code':'password_reset_validation','message':'Check the supplied fields.'}})
+                response=JSONResponse(status_code=422,content={'detail':{'code':self.validation_code,'message':'Check the supplied fields.'}})
             except HTTPException as exc:
                 response=JSONResponse(status_code=exc.status_code,content={'detail':exc.detail},headers=exc.headers)
             response.headers['Cache-Control']='no-store'
