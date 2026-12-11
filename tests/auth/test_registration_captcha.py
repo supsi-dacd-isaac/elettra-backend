@@ -14,8 +14,8 @@ import httpx
 import pytest
 
 from app.database import get_async_session
-from app.routers import auth
-from app.schemas.auth import UserRegister
+from app.routers import auth, email_verification as api
+from app.routers.email_verification import Registration as UserRegister
 from app.core.turnstile import TurnstileVerifier
 from app.core.turnstile_config import TurnstileSettings
 from test_support.captcha import CAPTCHA_TEST_SECRET, CAPTCHA_TEST_TOKEN, offline_turnstile_verifier
@@ -26,27 +26,8 @@ class FakeRegistrationSession:
     def __init__(self, events):
         self.events = events
         self.users = []
-        self.duplicate = False
-
-    async def scalar(self, _query):
-        self.events.append("email")
-        return uuid4() if self.duplicate else None
-
-    def add(self, user):
-        self.events.append("add")
-        self.users.append(user)
-
-    async def flush(self):
-        for user in self.users:
-            user.id = user.id or uuid4()
-
     async def commit(self):
         self.events.append("commit")
-
-    async def refresh(self, user):
-        self.events.append("refresh")
-        user.id = uuid4()
-        user.created_at = datetime.now(timezone.utc)
 
 
 @pytest.fixture
@@ -54,30 +35,23 @@ def registration(monkeypatch):
     events = []
     database = FakeRegistrationSession(events)
     application = FastAPI()
-    application.include_router(auth.router, prefix="/auth")
+    application.include_router(api.router, prefix="/auth")
     install_auth_fakes(application)
 
     async def session():
         yield database
 
-    async def password_breach(_password):
-        events.append("breach")
-
-    def password_hash(_password):
-        events.append("hash")
-        return "hashed-password"
-
-    monkeypatch.setattr(auth, "validate_password_breach", password_breach)
-    monkeypatch.setattr(auth, "get_password_hash", password_hash)
-    async def enforce(*_args, **_kwargs):
-        events.append("limit")
-
-    application.dependency_overrides[auth.get_auth_rate_limiter] = lambda: SimpleNamespace(enforce=enforce)
+    async def enforce(*args, **kwargs): events.append("limit")
+    async def delivery(email): events.append("delivery")
+    async def admit(*args, **kwargs): events.append("intent")
+    monkeypatch.setattr(api.service, "request_link", admit)
+    application.dependency_overrides[api.accepting] = lambda: object()
+    application.dependency_overrides[api.limiter] = lambda: SimpleNamespace(enforce=enforce, delivery=delivery)
     application.dependency_overrides[get_async_session] = session
     application.dependency_overrides[auth.get_turnstile_verifier] = offline_turnstile_verifier
     payload = {
         "company_id": str(uuid4()), "full_name": "New user",
-        "email": "  New.User@Example.COM ", "password": "Unique!Passw0rdXy",
+        "email": "  New.User@Example.COM ",
         "captcha_token": CAPTCHA_TEST_TOKEN,
     }
     return SimpleNamespace(app=application, events=events, db=database, payload=payload)
@@ -119,15 +93,10 @@ def test_token_is_required_write_only_and_excluded_from_model_dump(registration)
 async def test_success_verifies_before_breach_queries_hashing_and_writes(registration):
     provider(registration, {"success": True, "hostname": "example.com"})
     response = await post(registration)
-    assert response.status_code == 200, response.text
-    assert registration.events == ["limit", "verify", "breach", "email", "hash", "add", "commit", "refresh"]
-    assert response.json()["email"] == "new.user@example.com"
-    assert response.json()["role"] == "analyst"
-    assert response.json()["company_id"] == registration.payload["company_id"]
-    assert "captcha_token" not in response.json()
-    assert "password_hash" not in response.json()
-    assert len(registration.db.users) == 1
-    assert not hasattr(registration.db.users[0], "captcha_token")
+    assert response.status_code == 202, response.text
+    assert registration.events == ["limit", "verify", "delivery", "intent", "commit"]
+    assert response.json() == {"status": "accepted"}
+    assert not registration.db.users
 
 
 @pytest.mark.asyncio
@@ -145,7 +114,7 @@ async def test_missing_token_is_rejected_even_for_direct_api_clients(registratio
     del payload["captcha_token"]
     response = await post(registration, payload)
     assert response.status_code == 422
-    assert any(error["loc"] == ["body", "captcha_token"] for error in response.json()["detail"])
+    assert response.json()["detail"]["code"] == "email_verification_validation"
     assert registration.events == []
 
 
@@ -156,6 +125,10 @@ async def test_missing_token_is_rejected_even_for_direct_api_clients(registratio
 ])
 async def test_invalid_tokens_have_structured_errors_and_no_writes(registration, token, code):
     response = await post(registration, registration.payload | {"captcha_token": token})
+    if not token or len(token) > 2048:
+        assert response.status_code == 422
+        assert registration.events == []
+        return
     assert response.status_code == 403
     assert response.json()["detail"]["code"] == code
     assert registration.events == ["limit"]
@@ -233,8 +206,8 @@ async def test_real_modes_accept_only_register_action_for_the_allowed_host(regis
         "success": True, "hostname": "isaac-elettra.dacd.supsi.ch", "action": "register"
     }, mode=mode)
     response = await post(registration, registration.payload | {"captcha_token": "opaque-live-token"})
-    assert response.status_code == 200
-    assert registration.events[:3] == ["limit", "verify", "breach"]
+    assert response.status_code == 202
+    assert registration.events[:3] == ["limit", "verify", "delivery"]
 
 
 @pytest.mark.asyncio
@@ -243,7 +216,7 @@ async def test_rate_limit_rejection_runs_before_captcha(registration):
     limiter = SimpleNamespace(enforce=AsyncMock(side_effect=[
         None, HTTPException(status_code=429, detail="Too many requests", headers={"Retry-After": "60"}),
     ]))
-    registration.app.dependency_overrides[auth.get_auth_rate_limiter] = lambda: limiter
+    registration.app.dependency_overrides[api.limiter] = lambda: limiter
     provider(registration, {"success": False, "error-codes": ["invalid-input-response"]})
     first = await post(registration)
     second = await post(registration)
@@ -254,28 +227,10 @@ async def test_rate_limit_rejection_runs_before_captcha(registration):
 
 
 @pytest.mark.asyncio
-async def test_password_breach_still_rejects_after_a_successful_captcha(registration, monkeypatch):
-    provider(registration, {"success": True, "hostname": "example.com"})
-
-    async def compromised(_password):
-        registration.events.append("breach")
-        raise ValueError("Password has appeared in known breaches")
-
-    monkeypatch.setattr(auth, "validate_password_breach", compromised)
-    response = await post(registration)
-    assert response.status_code == 422
-    assert registration.events == ["limit", "verify", "breach"]
-    assert registration.db.users == []
-
-
-@pytest.mark.asyncio
-async def test_existing_email_retains_generic_error_after_successful_captcha(registration):
-    registration.db.duplicate = True
-    response = await post(registration)
-    assert response.status_code == 400
-    assert response.json() == {"detail": "Registration could not be completed"}
-    assert registration.events == ["limit", "breach", "email"]
-    assert registration.db.users == []
+async def test_request_never_accepts_a_password_even_after_captcha(registration):
+    response = await post(registration, registration.payload | {"password": "MustNotBeAccepted8!"})
+    assert response.status_code == 422 and "MustNotBeAccepted8!" not in response.text
+    assert registration.events == []
 
 
 @pytest.mark.asyncio

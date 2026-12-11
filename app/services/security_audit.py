@@ -114,6 +114,13 @@ class SecurityAudit:
             # Rejection remains a rejection; never echo SQL/DSN/input/provider data.
             self.note_failure()
 
+    async def verification_rejected(self, request):
+        try:
+            await asyncio.wait_for(self._rejected(request,'auth.verification_rejected','invalid_verification_link',
+                'email_verification_confirm',None,None), self.settings.storage_timeout_seconds)
+        except Exception:
+            self.note_failure()
+
     async def recovery(self, request, *, accepted, subject=None):
         """Anonymous, sampled signals: no account lookup, proof, queue ID or delivery state."""
         action='auth.password_reset_requested' if accepted else 'auth.password_reset_rejected'

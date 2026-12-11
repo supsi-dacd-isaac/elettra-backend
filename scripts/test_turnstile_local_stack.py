@@ -6,6 +6,9 @@ credentials, browser automation, monkeypatches or application bypasses are used.
 """
 
 import json
+import os
+import re
+import time
 import secrets
 import subprocess
 import sys
@@ -111,6 +114,25 @@ def remove_owned_account(email, user_id):
         raise RuntimeError(f"Temporary account cleanup failed; inspect owned account {email}")
 
 
+def mailbox_proof(email):
+    port = int(os.getenv("VERIFICATION_TEST_INBOX_PORT", "18025"))
+    base = f"http://127.0.0.1:{port}/api/v1"
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        with urlopen(base + "/messages", timeout=3) as response:
+            messages = json.load(response)["messages"]
+        for message in messages:
+            if not any(recipient["Address"] == email for recipient in message["To"]):
+                continue
+            with urlopen(base + "/message/" + str(message["ID"]), timeout=3) as response:
+                body = json.load(response)["Text"]
+            match = re.search(r"#verify-email\?token=([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])", body)
+            if match:
+                return match.group(1)
+        time.sleep(0.5)
+    raise RuntimeError("The local verification worker did not deliver to Mailpit within 45 seconds")
+
+
 def run():
     frontend = verify_container("elettra-local-frontend", "frontend", ("80/tcp", 55558))
     backend = verify_container("elettra-local-api", "backend", ("8000/tcp", 9005))
@@ -129,25 +151,38 @@ def run():
     agencies = expect(api("GET", "/api/v1/agency/agencies/?limit=1"), 200)
     if not agencies:
         raise RuntimeError("The local snapshot must contain at least one agency")
+    availability = expect(api("GET", "/auth/email-verification/config"), 200)
+    if not availability["registration_enabled"]:
+        raise RuntimeError("Enable the local verification stack, including its Mailpit worker, before this signup test")
+    check_mail = """from app.core.config import get_cached_settings
+cfg=get_cached_settings().email_verification
+assert cfg.mode=='local' and cfg.mail.transport=='mailpit', 'Expected the local mail sink'
+"""
+    docker("exec", "-i", "elettra-local-api", "python", "-", input=check_mail)
     email = "tmp_turnstile_" + uuid4().hex + "@example.com"
     # Separators prevent accidental forbidden triples/sequences in the fixture.
     password = "Q!a7!" + "!".join(f"{byte:02x}" for byte in secrets.token_bytes(12))
     account = {"email": email, "full_name": "Temporary Turnstile smoke test",
-               "company_id": agencies[0]["id"], "password": password}
+               "company_id": agencies[0]["id"]}
     token = None
     user_id = None
     try:
         expect(api("POST", "/auth/register", account), 422)
         expect(api("POST", "/auth/register", account | {"captcha_token": ""}), 403, "captcha_required")
         expect(api("POST", "/auth/register", account | {"captcha_token": "invalid-test-token"}), 403, "captcha_invalid")
-        user = expect(api("POST", "/auth/register", account | {"captcha_token": DUMMY_TOKEN}), 200)
-        user_id = user["id"]
-        assert user["role"] == "analyst" and "captcha_token" not in user
-        print("Registration: missing/invalid tokens rejected; valid test token creates an analyst account.")
+        assert expect(api("POST", "/auth/register", account | {"captcha_token": DUMMY_TOKEN}), 202) == {"status": "accepted"}
+        proof = mailbox_proof(email)
+        confirmed = expect(api("POST", "/auth/email-verification/confirm", {
+            "token": proof, "full_name": account["full_name"], "company_id": account["company_id"],
+            "new_password": password, "confirm_password": password,
+        }), 200)
+        assert confirmed == {"status": "completed"}
         credentials = {"email": email, "password": password}
         token = expect(api("POST", "/auth/login", credentials), 200)["access_token"]
         profile = expect(api("GET", "/auth/me", token=token), 200)
-        assert profile["id"] == user_id and profile["email"] == email
+        user_id = profile["id"]
+        assert profile["role"] == "analyst" and profile["email"] == email
+        print("Registration CAPTCHA, Mailpit confirmation and first login passed.")
         for attempt in range(1, 4):
             body = expect(api("POST", "/auth/login", credentials | {"password": "synthetic-wrong-password"}), 401)
             assert body["detail"]["captcha_required"] is (attempt == 3)

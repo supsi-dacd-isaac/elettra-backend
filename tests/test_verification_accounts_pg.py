@@ -10,16 +10,20 @@ from main import app
 from test_auth_sessions_pg import NEW_PASSWORD
 from test_email_verification_mail import verification_settings
 from test_email_verification_storage_pg import service as mail_session
-from test_workspace_api_pg import active, database, lifecycle, RUNTIME
-from test_support.captcha import CAPTCHA_TEST_TOKEN
+from test_workspace_api_pg import active, database, lifecycle, RUNTIME, ROOT
+from test_support.captcha import CAPTCHA_TEST_TOKEN, CAPTCHA_TEST_SECRET
+from app.core.config import get_cached_settings
+from app.core.turnstile_config import TurnstileSettings
 
 
 @pytest_asyncio.fixture
 async def environment(active, monkeypatch):
     x = active
     cfg = verification_settings()
+    await x.c.execute((ROOT/"db/migrations/023_workspace_account_transition.sql").read_text())
     await x.c.execute(f'GRANT elettra_verification_api TO {RUNTIME}')
-    monkeypatch.setitem(app.dependency_overrides, api.config, lambda: cfg)
+    monkeypatch.setattr(get_cached_settings(), 'email_verification', cfg)
+    monkeypatch.setattr(get_cached_settings(), 'turnstile', TurnstileSettings(mode='local',secret_key=CAPTCHA_TEST_SECRET))
     monkeypatch.setattr(service, 'validate_password_breach', AsyncMock(return_value=None))
     x.cfg = cfg
     x.form = dict(full_name='Proposed', company_id=str(x.agency), email='prospect@example.com',
@@ -65,6 +69,7 @@ async def test_pending_scanner_context_atomic_confirmation_and_replay(environmen
     assert (await post(path+'context', {'token':token})).status_code == 429
     receipt = await post('register', x.form)
     assert receipt.status_code == 202 and receipt.json() == result.json()
+    assert await x.c.fetchval("SELECT count(*) FROM public.audit_events WHERE action='auth.verification_requested'") == 2
     assert await x.c.fetchval('SELECT count(*) FROM public.email_verification_jobs WHERE request_id IS NULL') == 1
 
 
@@ -83,11 +88,12 @@ async def test_resend_keeps_original_expiry_and_enforces_cooldown(environment):
 
 
 @pytest.mark.asyncio
-async def test_change_requires_password_proof_preserves_workspaces_revokes_sessions(environment):
+@pytest.mark.parametrize('old', ['old@example.com', 'historical-login'])
+async def test_change_requires_password_proof_preserves_workspaces_revokes_sessions(environment, old):
     from test_auth_sessions_pg import PASSWORD, headers, login
     x = environment
-    old = 'old@example.com'
     await x.c.execute('UPDATE public.users SET email=$2 WHERE id=$1', x.user, old)
+    await x.c.execute("UPDATE public.email_verification_accounts SET email=$2,state='verified_active',verified_at=clock_timestamp(),recorded_at=clock_timestamp() WHERE user_id=$1",x.user,old)
     x.email = old
     auth = headers(await login(x))
     body = {'email':'replacement@example.com', 'current_password':PASSWORD}
@@ -102,6 +108,14 @@ async def test_change_requires_password_proof_preserves_workspaces_revokes_sessi
     assert await x.c.fetchval('SELECT email FROM public.users WHERE id=$1',x.user) == body['email']
     assert await x.c.fetchval('SELECT owner_user_id FROM public.personal_workspaces WHERE id=$1',x.initial) == x.user
     assert await x.c.fetchval("SELECT count(*) FROM public.email_verification_jobs WHERE delivery_kind='email_changed_notice'") == 1
+    send = AsyncMock()
+    async with mail_session(x.db, 'worker') as (sessions, _):
+        assert await process_one(sessions, x.cfg, sender=send)
+    if old == 'historical-login':
+        send.assert_not_awaited()
+        assert await x.c.fetchval("SELECT state FROM public.email_verification_jobs WHERE delivery_kind='email_changed_notice'") == 'discarded'
+    else:
+        assert send.await_args.args[1]['email'] == old
 
 
 @pytest.mark.asyncio
@@ -123,3 +137,55 @@ async def test_invitation_revalidates_explicit_admin_scope_at_acceptance(environ
         company_id=str(x.agency),new_password=NEW_PASSWORD,confirm_password=NEW_PASSWORD))
     assert response.status_code == 400
     assert not await x.c.fetchval('SELECT id FROM public.users WHERE email=$1',body['email'])
+
+
+@pytest.mark.asyncio
+async def test_historical_unicode_address_keeps_its_identity(environment):
+    from test_auth_sessions_pg import login
+
+    x = environment
+    historical = 'Straße@Example.com'
+    x.email = 'strasse@example.com'
+    await x.c.execute('UPDATE public.users SET email=$2 WHERE id=$1', x.user, historical)
+    await x.c.execute("UPDATE public.email_verification_accounts SET state='verified_active', email=$2, verified_at=clock_timestamp(), recorded_at=clock_timestamp() WHERE user_id=$1", x.user, historical)
+    assert (await login(x)).status_code == 200
+    assert (await x.client.post('/auth/register', json={**x.form, 'email': x.email})).status_code == 202
+    assert await x.c.fetchval('SELECT count(*) FROM public.email_verification_requests') == 0
+
+
+@pytest.mark.asyncio
+async def test_password_policy_applies_at_mailbox_completion(environment, monkeypatch):
+    x = environment
+    assert (await x.client.post('/auth/register', json=x.form)).status_code == 202
+    token = await deliver(x)
+    for password in ('weak-password', NEW_PASSWORD):
+        monkeypatch.setattr(service, 'validate_password_breach', AsyncMock(side_effect=ValueError('known breach')))
+        response = await x.client.post('/auth/email-verification/confirm', json=dict(
+            token=token, full_name='Account', company_id=str(x.agency), new_password=password, confirm_password=password))
+        assert response.status_code == 422
+        assert password not in response.text and token not in response.text
+    assert not await x.c.fetchval('SELECT consumed_at FROM public.email_verification_tokens')
+
+
+@pytest.mark.asyncio
+async def test_invited_recipient_can_complete_during_request_pause(environment):
+    from test_auth_sessions_pg import headers, login
+
+    x = environment
+    await x.c.execute("UPDATE public.users SET role='admin' WHERE id=$1", x.user)
+    invitation = dict(email='recipient@example.com', full_name='Recipient', role='viewer', company_id=str(x.agency))
+    admin = headers(await login(x))
+    assert (await x.client.post('/api/v1/agency/users/', headers=admin, json=invitation)).status_code == 202
+    proof = await deliver(x)
+    x.cfg.accept_requests = False
+    flags = await x.client.get('/auth/email-verification/config')
+    assert flags.json() == dict(registration_enabled=False, resend_enabled=False, confirmation_enabled=True)
+    assert (await x.client.post('/auth/register', json=x.form)).status_code == 503
+    form = dict(token=proof, full_name='Reviewed', company_id=str(x.other_agency),
+                new_password=NEW_PASSWORD, confirm_password=NEW_PASSWORD)
+    assert (await x.client.post('/auth/invitation/confirm', json=form)).status_code == 422
+    form['company_id'] = str(x.agency)
+    assert (await x.client.post('/auth/invitation/confirm', json=form)).status_code == 200
+    account = await x.c.fetchrow("""SELECT u.role, w.agency_id, w.id FROM public.users u
+        JOIN public.personal_workspaces w ON w.owner_user_id=u.id WHERE u.email=$1""", invitation['email'])
+    assert account['role'] == 'viewer' and account['agency_id'] == x.agency and account['id'] != x.initial

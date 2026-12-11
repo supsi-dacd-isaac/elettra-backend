@@ -1,7 +1,6 @@
 """Account verification transactions. Public requests never create a session."""
 import asyncio
 from datetime import timedelta
-import hashlib
 import hmac
 import json
 from uuid import uuid4
@@ -13,11 +12,13 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.core.auth import get_password_hash
 from app.core.auth_attempts import AttemptLimit
+from app.core.email_verification_config import EmailVerificationSettings
 from app.core.rate_limit import _client_address
-from app.models import (EmailVerificationAccounts as Accounts, EmailVerificationJobs as Jobs,
+from app.models import (AuditEvents, EmailVerificationAccounts as Accounts, EmailVerificationJobs as Jobs,
                         EmailVerificationRequests as Requests, EmailVerificationTokens as Tokens,
                         GtfsAgencies, PersonalWorkspaces, Users)
 from app.schemas.auth import validate_password_breach, validate_password_strength
+from app.services.account_identity import lock_email, matching_account_ids
 from app.services.recovery_worker import user_snapshot
 from app.services.verification_crypto import (VerificationError, credential_binding, email_identity,
     proof_binding, proof_digest, seal_job, seal_request, unseal_request)
@@ -28,27 +29,35 @@ def error(status, code):
 
 
 class VerificationLimiter:
-    def __init__(self, store):
+    def __init__(self, store, registration=None, settings=None):
         self.store = store
+        self.registration = registration
+        self.settings = settings or EmailVerificationSettings()
 
     async def enforce(self, kind, request, subject):
         address = _client_address(request)
-        ip, account, pair, window = {
-            'register': (30, 5, 5, 3600), 'resend': (20, 3, 3, 3600), 'proof': (30, 5, 5, 900)
+        policy = {
+            'register': self.registration,
+            'resend': self.settings.request_limits,
+            'proof': self.settings.confirm_limits,
         }[kind]
+        if policy is None:
+            ip, account, pair, window = 30, 5, 5, 3600
+        else:
+            ip, account, pair, window = policy.ip_limit, policy.account_limit, policy.pair_limit, policy.window_seconds
         namespace = 'register' if kind == 'register' else 'verification_' + kind
         limits = [AttemptLimit(namespace, 'ip', address, ip, window),
                   AttemptLimit(namespace, 'account', subject, account, window),
                   AttemptLimit(namespace, 'pair', json.dumps([address, subject]), pair, window)]
         if kind == 'resend':
-            limits.append(AttemptLimit('verification_cooldown', 'account', subject, 1, 60))
+            limits.append(AttemptLimit('verification_cooldown', 'account', subject, 1, self.settings.request_cooldown_seconds))
         if kind == 'proof':
-            limits.append(AttemptLimit('verification_attempts', 'account', 'global', 1000, 3600))
+            limits.append(AttemptLimit('verification_attempts', 'account', 'global', self.settings.confirm_global_limit, 3600))
         await self.consume(limits)
 
     async def delivery(self, email):
         await self.consume([AttemptLimit('verification_delivery', 'account', email, 3, 3600),
-                            AttemptLimit('verification_total', 'account', 'global', 300, 3600)])
+                            AttemptLimit('verification_total', 'account', 'global', self.settings.request_global_limit, 3600)])
 
     async def consume(self, limits):
         try:
@@ -69,17 +78,6 @@ def identities(email, cfg):
     return [email_identity(email, cfg, version) for version in cfg.binding_keys]
 
 
-async def lock_email(db, email):
-    # One lock for all purposes and key versions. Lock keys never carry plaintext.
-    key = int.from_bytes(hashlib.sha256(('elettra:email:' + email).encode()).digest()[:8], 'big', signed=True)
-    await db.execute(text("SET LOCAL lock_timeout='5s'"))
-    await db.execute(select(func.pg_advisory_xact_lock(key)))
-
-
-async def existing(db, email):
-    return await db.scalar(select(Users.id).where(func.lower(func.btrim(Users.email)) == email).limit(1))
-
-
 async def enqueue_job(db, cfg, *, email, language, purpose, intent, created, expires,
                       kind='verification_link', user_id=None):
     job = uuid4()
@@ -98,7 +96,7 @@ async def request_link(db, cfg, email, language, *, name=None, agency=None, role
     now = await db.scalar(select(func.clock_timestamp()))
     expires = now + timedelta(hours=24)
     intent = None
-    if await existing(db, email) is None:
+    if not await matching_account_ids(db, email):
         if resend:
             intent = await db.scalar(select(Requests).where(Requests.purpose == 'registration',
                 Requests.email_hash.in_(identities(email, cfg)), Requests.consumed_at.is_(None),
@@ -119,6 +117,9 @@ async def request_link(db, cfg, email, language, *, name=None, agency=None, role
             intent = await db.get(Requests, ident)
     await enqueue_job(db, cfg, email=email, language=language, purpose=purpose, intent=intent,
                       created=now, expires=intent.expires_at if intent else expires)
+    # The event and outbox commit together for eligible and ineligible requests.
+    await db.execute(insert(AuditEvents).values(category='security',action='auth.verification_requested',
+        outcome='succeeded',actor_kind='anonymous',event_metadata={},deduplication_key='verification:'+str(uuid4())))
 
 
 async def read_proof(db, cfg, raw, purpose, *, lock=False):
@@ -145,7 +146,7 @@ async def read_proof(db, cfg, raw, purpose, *, lock=False):
             or min(token.expires_at, intent.expires_at) <= now or token.binding_key_version != intent.binding_key_version
             or not hmac.compare_digest(token.credential_binding, proof_binding(values(intent), cfg, intent.binding_key_version))
             or not hmac.compare_digest(intent.email_hash, email_identity(payload['email'], cfg, intent.binding_key_version))
-            or await existing(db, payload['email'])):
+            or await matching_account_ids(db, payload['email'])):
         raise error(400, 'invalid')
     if intent.user_id or intent.inviter_id:
         snap = await user_snapshot(db, intent.user_id or intent.inviter_id)

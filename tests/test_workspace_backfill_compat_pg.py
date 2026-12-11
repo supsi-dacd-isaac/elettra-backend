@@ -47,7 +47,8 @@ async def test_single_company_client_and_session_survive_population(lifecycle):
     async def apply():
         process = await asyncio.create_subprocess_exec(
             sys.executable, '-m', 'scripts.workspace_backfill', '--apply',
-            cwd=root, env={**os.environ, 'PYTHONPATH': str(root), 'WORKSPACE_BACKFILL_DATABASE_URL': target},
+            cwd=root, env={**os.environ, 'PYTHONPATH': os.pathsep.join(filter(None, (str(root), os.getenv('PYTHONPATH')))),
+                           'WORKSPACE_BACKFILL_DATABASE_URL': target},
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         _, diagnostic = await process.communicate()
         assert process.returncode == 0, diagnostic.decode()

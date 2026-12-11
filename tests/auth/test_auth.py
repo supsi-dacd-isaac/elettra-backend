@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, UTC
 from fastapi.testclient import TestClient
 
 from app.core.config import get_cached_settings
+from test_support.account_fixture import seed_account
 from test_support.captcha import CAPTCHA_TEST_TOKEN
 # Direct DB cleanup via asyncpg to avoid event-loop conflicts
 
@@ -61,15 +62,7 @@ def _register_temp_user(client: TestClient, *, password: str = "Tmp!Passw0rdXy")
     valid_company_id = os.getenv("TEST_AGENCY_ID")
     if not valid_company_id:
         raise ValueError("TEST_AGENCY_ID environment variable is required")
-    r = client.post(f"{AUTH_BASE}/register", json={
-        "company_id": valid_company_id,
-        "email": email,
-        "full_name": "Temp User",
-        "password": password,
-        "captcha_token": CAPTCHA_TEST_TOKEN,
-    })
-    # 200 = created, 400 = already exists (shouldn't happen with random email)
-    assert r.status_code == 200, f"temp user register failed: status={r.status_code} body={r.text}"
+    asyncio.run(seed_account(_dsn_for_asyncpg(), email, password, valid_company_id))
     return email, password
 
 
@@ -142,13 +135,15 @@ def test_malformed_auth_headers(client, record, auth_header):
     r = client.get(f"{API_BASE}/user/buses/", headers={"Authorization": auth_header})
     record(f"malformed_header:{auth_header}", r.status_code in (401, 403), f"status={r.status_code}")
 
-def test_register_invalid_payloads(client, record):
+def test_register_invalid_payloads(client, record, monkeypatch):
+    from app.routers import email_verification
+    monkeypatch.setitem(client.app.dependency_overrides, email_verification.accepting, lambda: object())
     cid = "00000000-0000-0000-0000-000000000001"
     cases = [
-        ("missing_email", {"company_id": cid, "full_name": "X", "password": "p"}),
-        ("invalid_email", {"company_id": cid, "email": "bad", "full_name": "X", "password": "p"}),
-        ("missing_password", {"company_id": cid, "email": "x@example.com", "full_name": "X"}),
-        ("invalid_company", {"company_id": "not-a-uuid", "email": "x@example.com", "full_name": "X", "password": "p"}),
+        ("missing_email", {"company_id": cid, "full_name": "X"}),
+        ("invalid_email", {"company_id": cid, "email": "bad", "full_name": "X"}),
+        ("forbidden_password", {"company_id": cid, "email": "x@example.com", "full_name": "X", "password": "p"}),
+        ("invalid_company", {"company_id": "not-a-uuid", "email": "x@example.com", "full_name": "X"}),
     ]
     for name, payload in cases:
         r = client.post(f"{AUTH_BASE}/register", json=payload | {"captcha_token": CAPTCHA_TEST_TOKEN})
@@ -224,52 +219,14 @@ def test_sql_injection_attempts(client, record, injection):
 # Password Validation Tests
 # -----------------------------
 
-def test_register_weak_password(client, record):
-    """Test registration with weak password"""
-    # Use a valid company_id from the database
-    valid_company_id = os.getenv("TEST_AGENCY_ID")
-    if not valid_company_id:
-        pytest.skip("TEST_AGENCY_ID environment variable is required")
-    
-    weak_passwords = [
-        "Short1!a",  # Too short
-        "nouppercase123!a",  # No uppercase letters
-        "NOLOWERCASE123!",  # No lowercase letters
-        "NoDigits!!!!aa",  # No digits
-        "NoSpecial1234a",  # No special characters
-        "ValidPassw0rd!123",  # Contains sequential characters
-        "ReeelllyStrong!!!",  # Contains repeated characters
-        "Password123!",  # Common password pattern
-    ]
-    
-    for weak_password in weak_passwords:
-        r = client.post(f"{AUTH_BASE}/register", json={
-            "company_id": valid_company_id,
-            "email": f"test{weak_password}@example.com",
-            "full_name": "Test User",
-            "password": weak_password,
-            "captcha_token": CAPTCHA_TEST_TOKEN,
-        })
-        record(f"register_weak_password_{weak_password[:10]}", r.status_code == 422, f"status={r.status_code}")
+def test_registration_requires_delivery_configuration(client):
+    result = client.get(f"{AUTH_BASE}/email-verification/config")
+    assert result.status_code == 200
+    if not result.json()['registration_enabled']:
+        response = client.post(f"{AUTH_BASE}/register",json={'email':'pending@example.com','company_id':os.environ['TEST_AGENCY_ID'],
+            'full_name':'Registration check', 'captcha_token':CAPTCHA_TEST_TOKEN})
+        assert response.status_code == 503
 
-def test_register_strong_password(client, record):
-    """Test registration with strong password"""
-    # Use a valid company_id from the database
-    valid_company_id = os.getenv("TEST_AGENCY_ID")
-    if not valid_company_id:
-        pytest.skip("TEST_AGENCY_ID environment variable is required")
-    temp_email = f"strong_{uuid.uuid4().hex[:10]}@example.com"
-    try:
-        r = client.post(f"{AUTH_BASE}/register", json={
-            "company_id": valid_company_id,
-            "email": temp_email,
-            "full_name": "Test User",
-            "password": "Str0ng!Passw@rdX",
-            "captcha_token": CAPTCHA_TEST_TOKEN,
-        })
-        record("register_strong_password", r.status_code == 200, f"status={r.status_code}")
-    finally:
-        _delete_user(temp_email)
 
 def test_update_password_weak(client, record):
     """Test password update with weak password using a temporary user"""
@@ -332,13 +289,12 @@ def test_update_profile(client, record):
         updated_email = f"updated_{uuid.uuid4().hex[:6]}@example.com"
         r = client.put(
             f"{AUTH_BASE}/me",
-            json={"full_name": "Updated Name", "email": updated_email},
+            json={"full_name": "Updated Name"},
             headers=auth_headers(token),
         )
-        update_succeeded = r.status_code == 200
-        record("update_profile", r.status_code in [200, 400], f"status={r.status_code}")
+        record("update_profile", r.status_code == 200, f"status={r.status_code}")
     finally:
-        _delete_user(updated_email if update_succeeded else email)
+        _delete_user(email)
 
 
 def test_update_profile_cannot_escalate_role(client, record):

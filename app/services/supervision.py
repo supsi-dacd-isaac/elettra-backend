@@ -145,7 +145,7 @@ class SupervisionReader:
         data['metadata'] = event_metadata(data['action'], data['metadata'], allowed_endpoints=self.endpoint_templates)
         safe_reasons = {'invalid_credentials', 'permission_denied', 'request_quota_exceeded', 'captcha_required', 'captcha_rejected',
                         'captcha_invalid', 'captcha_unavailable', 'calculation_failed', 'api_restart', 'worker_failed',
-                        'operator_role_change', 'operator_supervisor_creation', 'operator_restore', 'session_auth_activation'}
+                        'invalid_verification_link', 'operator_role_change', 'operator_supervisor_creation', 'operator_restore', 'session_auth_activation'}
         if data['reason_code'] not in safe_reasons:
             data['reason_code'] = None
         return EventSummary(**data)

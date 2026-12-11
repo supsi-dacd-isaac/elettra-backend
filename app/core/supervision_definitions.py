@@ -16,8 +16,9 @@ LEGACY_SECURITY_ACTIONS = (
     "auth.login_failed", "auth.captcha_rejected", "auth.captcha_unavailable",
     "auth.rate_limited", "auth.authorization_denied",
 )
-AUDIT_ACTIONS = LEGACY_AUDIT_ACTIONS + RECOVERY_SECURITY_ACTIONS
-SECURITY_ACTIONS = LEGACY_SECURITY_ACTIONS + RECOVERY_SECURITY_ACTIONS
+VERIFICATION_SECURITY_ACTIONS = ("auth.verification_requested", "auth.verification_rejected")
+AUDIT_ACTIONS = LEGACY_AUDIT_ACTIONS + RECOVERY_SECURITY_ACTIONS + VERIFICATION_SECURITY_ACTIONS
+SECURITY_ACTIONS = LEGACY_SECURITY_ACTIONS + RECOVERY_SECURITY_ACTIONS + VERIFICATION_SECURITY_ACTIONS
 STORED_ROLES = ("admin", "analyst", "viewer", "supervisor")
 SESSION_END_REASONS = (
     "logout", "password_changed", "identity_changed", "role_changed",

@@ -13,7 +13,7 @@ from app.database import get_async_session
 from app.models import GtfsAgencies, PersonalWorkspacePreferences, PersonalWorkspaces
 
 
-def enabled():
+def enabled(_user=Depends(get_current_user)):
     if not workspace_mode():
         raise HTTPException(404, 'Workspaces unavailable')
 

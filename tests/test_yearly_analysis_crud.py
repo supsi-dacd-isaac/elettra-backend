@@ -11,7 +11,7 @@ import uuid
 from fastapi.testclient import TestClient
 
 from app.core.config import get_cached_settings
-from test_support.captcha import CAPTCHA_TEST_TOKEN
+from test_support.account_fixture import seed_account
 
 __report_module__ = "yearly_analysis_crud"
 
@@ -38,21 +38,7 @@ def _register_temp_user(client: TestClient, *, prefix: str) -> dict:
         pytest.skip("TEST_AGENCY_ID environment variable is required")
 
     email = f"{prefix}_{uuid.uuid4().hex[:10]}@example.com"
-    response = client.post(
-        f"{AUTH_BASE}/register",
-        json={
-            "company_id": TEST_AGENCY_ID,
-            "email": email,
-            "full_name": "Yearly Analysis Scope Test User",
-            "captcha_token": CAPTCHA_TEST_TOKEN,
-            "password": TMP_PASSWORD,
-        },
-    )
-    assert response.status_code == 200, (
-        f"temp user register failed: status={response.status_code} body={response.text}"
-    )
-    data = response.json()
-    return {"id": data["id"], "email": email, "password": TMP_PASSWORD}
+    return asyncio.run(seed_account(_dsn_for_asyncpg(), email, TMP_PASSWORD, TEST_AGENCY_ID))
 
 
 def _login_as(client: TestClient, email: str, password: str) -> str | None:

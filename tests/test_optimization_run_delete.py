@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import get_cached_settings
-from test_support.captcha import CAPTCHA_TEST_TOKEN
+from test_support.account_fixture import seed_account
 
 __report_module__ = "optimization_run_delete"
 
@@ -65,21 +65,7 @@ def _register_temp_user(client: TestClient) -> dict:
     # Random hexadecimal strings can contain forbidden sequences (abc/123).
     # Uniqueness belongs to the email; use a deterministic valid test password.
     password = "Opt-Deletion-Gate_Str0ng!"
-    response = client.post(
-        f"{AUTH_BASE}/register",
-        json={
-            "company_id": TEST_AGENCY_ID,
-            "email": email,
-            "full_name": "Optimization Delete Scope Test User",
-            "captcha_token": CAPTCHA_TEST_TOKEN,
-            "password": password,
-        },
-    )
-    assert response.status_code == 200, (
-        f"temp user register failed: status={response.status_code} body={response.text}"
-    )
-    data = response.json()
-    return {"id": data["id"], "email": email, "password": password}
+    return asyncio.run(seed_account(_dsn_for_asyncpg(), email, password, TEST_AGENCY_ID))
 
 
 def _login_as(client: TestClient, email: str, password: str) -> str:

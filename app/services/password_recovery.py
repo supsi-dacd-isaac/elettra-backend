@@ -6,10 +6,12 @@ from uuid import UUID,uuid4
 from fastapi import HTTPException
 from sqlalchemy import func,insert,select,update,text
 from sqlalchemy.exc import SQLAlchemyError,NoResultFound
-from app.models import PasswordRecoveryJobs as Jobs, PasswordResetTokens as Tokens, Users
+from app.models import PasswordRecoveryJobs as Jobs, PasswordResetTokens as Tokens
+from app.services.account_identity import matching_account_ids
+from app.core.auth import eligible_account
 from app.core.auth_attempts import AttemptLimit
 from app.services.recovery_crypto import RecoveryError,binding,seal,token_digest
-from app.services.recovery_worker import USER_COLUMNS
+from app.services.recovery_worker import user_snapshot
 
 
 def unavailable():
@@ -39,8 +41,11 @@ class RecoveryLimiter:
 
 async def enqueue_request(db,email,language,settings):
     try:
-        rows=(await db.execute(select(*USER_COLUMNS).where(func.lower(Users.email)==func.lower(email)).limit(2))).mappings().all()
-        user=rows[0] if len(rows)==1 else None
+        matches = await matching_account_ids(db, email)
+        user = await user_snapshot(db, matches[0]) if len(matches) == 1 else None
+        if user and (user['email'].strip().casefold() != email.strip().casefold()
+                     or not await eligible_account(db, user['id'], user['email'], user['role'])):
+            user = None
         # Same query/envelope/insert/commit path for unknown and known emails.
         dummy=dict(id=UUID(int=0),email=email,password_hash='0'*60,role='analyst',company_id=None)
         version=settings.active_binding_key
@@ -73,14 +78,15 @@ def valid_reset_proof(proof,snap,now,settings):
 async def reset_identity(db,token,settings):
     """Identify only the account authorized by a live proof, without consuming it."""
     import re
-    from app.services.recovery_worker import user_snapshot
     try:
         if not re.fullmatch(r'[A-Za-z0-9_-]{43}',token):raise invalid_link()
         await db.execute(text("SET LOCAL statement_timeout='5s'"))
         proof=(await db.execute(select(Tokens).where(Tokens.token_hash==token_digest(token)))).scalar_one_or_none()
         snap=await user_snapshot(db,proof.user_id) if proof is not None else None
         now=await db.scalar(select(func.clock_timestamp()))
-        if not valid_reset_proof(proof,snap,now,settings):raise invalid_link()
+        if (not valid_reset_proof(proof,snap,now,settings)
+                or not await eligible_account(db, snap['id'], snap['email'], snap['role'])):
+            raise invalid_link()
         return {'email':snap['email']}
     except (SQLAlchemyError,RecoveryError):
         raise unavailable() from None
@@ -93,7 +99,6 @@ async def confirm_reset(db,token,password,confirmation,language,settings,request
     from app.core.auth import get_password_hash
     from app.schemas.auth import validate_password_strength,validate_password_breach
     from app.services.auth_sessions import lock_user,revoke_sessions
-    from app.services.recovery_worker import user_snapshot
     try:
         if not re.fullmatch(r'[A-Za-z0-9_-]{43}',token):raise invalid_link()
         await db.execute(text("SET LOCAL lock_timeout='5s'"))
@@ -107,7 +112,8 @@ async def confirm_reset(db,token,password,confirmation,language,settings,request
         proof=(await db.execute(select(Tokens).where(Tokens.token_hash==digest).with_for_update())).scalar_one_or_none()
         now=await db.scalar(select(func.clock_timestamp()))
         snap=await user_snapshot(db,user.id)
-        if not valid_reset_proof(proof,snap,now,settings):
+        if (not valid_reset_proof(proof,snap,now,settings)
+                or not await eligible_account(db, snap['id'], snap['email'], snap['role'])):
             raise invalid_link()
         if password!=confirmation:raise validation_error('password_mismatch')
         try:encoded=password.encode('utf-8')

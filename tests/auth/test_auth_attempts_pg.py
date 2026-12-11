@@ -307,14 +307,15 @@ async def test_missing_migration_fails_startup_and_authentication_closed(session
 @pytest.mark.asyncio
 async def test_request_budgets_commit_before_captcha_rejection(sessions):
     from app.database import get_async_session
-    from app.routers import auth
+    from app.routers import auth, email_verification as api
     from test_support.captcha import offline_turnstile_verifier
     application = FastAPI()
-    application.include_router(auth.router, prefix="/auth")
+    application.include_router(api.router, prefix="/auth")
     install_auth_fakes(application)
     policy = RequestLimitPolicy(window_seconds=3600, ip_limit=2, account_limit=2, pair_limit=2)
-    limiter = AuthRequestLimiter(store(sessions), AuthCounterSettings(registration=policy))
-    application.dependency_overrides[auth.get_auth_rate_limiter] = lambda: limiter
+    limiter = api.service.VerificationLimiter(store(sessions), policy)
+    application.dependency_overrides[api.accepting] = lambda: object()
+    application.dependency_overrides[api.limiter] = lambda: limiter
     application.dependency_overrides[auth.get_turnstile_verifier] = offline_turnstile_verifier
 
     async def unused_session():
@@ -322,7 +323,7 @@ async def test_request_budgets_commit_before_captcha_rejection(sessions):
 
     application.dependency_overrides[get_async_session] = unused_session
     payload = {"company_id": "11111111-1111-4111-8111-111111111111", "full_name": "Test user",
-               "email": "test@example.com", "password": "Unique!Passw0rdXy", "captcha_token": "rejected-token"}
+               "email": "test@example.com", "captcha_token": "rejected-token"}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url="http://test") as client:
         assert (await client.post("/auth/register", json=payload)).status_code == 403
         assert (await client.post("/auth/register", json=payload)).status_code == 403

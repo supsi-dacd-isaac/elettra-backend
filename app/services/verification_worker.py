@@ -8,7 +8,8 @@ from datetime import timedelta
 from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.models import EmailVerificationJobs as Jobs, EmailVerificationRequests as Requests, EmailVerificationTokens as Tokens, GtfsAgencies, Users
+from app.models import EmailVerificationJobs as Jobs, EmailVerificationRequests as Requests, EmailVerificationTokens as Tokens, GtfsAgencies
+from app.services.account_identity import matching_account_ids
 from app.services.recovery_crypto import RecoveryError
 from app.services.recovery_worker import LeaseLost, user_snapshot
 from app.services.verification_crypto import (
@@ -33,7 +34,7 @@ async def eligible_payload(db, row, settings):
         return None
     payload = unseal_job(row, settings)
     if row['delivery_kind'] == 'email_changed_notice':
-        if req['purpose'] != 'email_change' or req['consumed_at'] is None or 'token' in payload:
+        if req['purpose'] != 'email_change' or req['consumed_at'] is None or 'token' in payload or not payload.get('email'):
             return None
         user = await user_snapshot(db, req['user_id'])
         if user is None or payload.get('user_id') != str(req['user_id']):
@@ -47,8 +48,7 @@ async def eligible_payload(db, row, settings):
         raise VerificationError()
     if req['agency_id'] and not await db.scalar(select(GtfsAgencies.id).where(GtfsAgencies.id == req['agency_id'])):
         return None
-    match = await db.scalar(select(Users.id).where(func.lower(Users.email) == payload['email']).limit(1))
-    if match is not None:
+    if await matching_account_ids(db, payload['email']):
         return None
     if req['purpose'] in {'email_change', 'invitation'}:
         subject = await user_snapshot(db, req['user_id'] if req['purpose'] == 'email_change' else req['inviter_id'])

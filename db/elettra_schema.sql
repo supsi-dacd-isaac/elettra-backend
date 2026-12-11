@@ -3195,6 +3195,10 @@ BEGIN
             SELECT u.id,u.email,'legacy_active' FROM public.users u
             WHERE NOT EXISTS (SELECT FROM public.email_verification_accounts e WHERE e.user_id=u.id);
         ALTER TABLE public.email_verification_accounts ENABLE TRIGGER email_verification_accounts_guard;
+        ALTER TABLE public.audit_events DROP CONSTRAINT audit_events_action_check;
+        ALTER TABLE public.audit_events ADD CONSTRAINT audit_events_action_check CHECK (action = ANY (ARRAY['auth.login_succeeded'::text, 'auth.logout'::text, 'auth.login_failed'::text, 'auth.captcha_rejected'::text, 'auth.captcha_unavailable'::text, 'auth.rate_limited'::text, 'auth.authorization_denied'::text, 'auth.session_revoked'::text, 'account.created'::text, 'account.updated'::text, 'account.deleted'::text, 'account.password_changed'::text, 'account.role_changed'::text, 'account.agency_changed'::text, 'work.created'::text, 'work.updated'::text, 'work.deleted'::text, 'simulation.submitted'::text, 'simulation.started'::text, 'simulation.completed'::text, 'simulation.failed'::text, 'supervision.detail_viewed'::text, 'auth.password_reset_requested'::text, 'auth.password_reset_rejected'::text, 'auth.verification_requested'::text, 'auth.verification_rejected'::text]));
+        ALTER TABLE public.audit_events DROP CONSTRAINT audit_events_action_category_check;
+        ALTER TABLE public.audit_events ADD CONSTRAINT audit_events_action_category_check CHECK ((category = 'security') = (action = ANY (ARRAY['auth.login_failed'::text, 'auth.captcha_rejected'::text, 'auth.captcha_unavailable'::text, 'auth.rate_limited'::text, 'auth.authorization_denied'::text, 'auth.password_reset_requested'::text, 'auth.password_reset_rejected'::text, 'auth.verification_requested'::text, 'auth.verification_rejected'::text])));
         ALTER TABLE public.users DROP CONSTRAINT users_gtfs_agencies_id_fkey;
         ALTER TABLE public.users ADD CONSTRAINT users_initial_agency_fkey FOREIGN KEY(company_id)
             REFERENCES public.gtfs_agencies(id) ON DELETE RESTRICT;

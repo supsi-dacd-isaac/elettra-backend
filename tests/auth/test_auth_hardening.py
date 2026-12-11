@@ -131,20 +131,14 @@ def test_login_email_is_case_insensitive(client) -> None:
     assert response.status_code == 200, response.text
 
 
-def test_registration_duplicate_check_is_case_insensitive(client, monkeypatch) -> None:
-    async def _not_breached(_password: str) -> None:
-        return None
-
-    monkeypatch.setattr("app.routers.auth.validate_password_breach", _not_breached)
-    response = client.post(
-        "/auth/register",
-        json={
-            "company_id": os.environ["TEST_AGENCY_ID"],
-            "email": os.environ["TEST_LOGIN_EMAIL"].upper(),
-            "full_name": "Duplicate user",
-            "password": "Unique!Passw0rdXy",
-            "captcha_token": CAPTCHA_TEST_TOKEN,
-        },
-    )
-    assert response.status_code == 400
-    assert response.json() == {"detail": "Registration could not be completed"}
+def test_legacy_registration_payload_cannot_create_an_immediate_account(client):
+    from app.routers import email_verification as api
+    previous = app.dependency_overrides.get(api.accepting)
+    app.dependency_overrides[api.accepting] = lambda: object()
+    try:
+        response = client.post("/auth/register", json={"company_id": str(uuid4()), "full_name":"Example",
+            "email":"recipient@example.com", "password":"private-input", "captcha_token":CAPTCHA_TEST_TOKEN})
+        assert response.status_code == 422 and "private-input" not in response.text
+    finally:
+        if previous is None: app.dependency_overrides.pop(api.accepting)
+        else: app.dependency_overrides[api.accepting] = previous

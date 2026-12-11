@@ -47,6 +47,11 @@ class _ScalarResult:
 
 
 class _ReadySession:
+    async def scalar(self, statement):
+        if 'users_initial_agency_fkey' in str(statement):
+            return False  # Pre-workspace deployment, before migration 023.
+        raise AssertionError(f"Unexpected scalar readiness query: {statement}")
+
     async def execute(self, statement, parameters=None):
         sql = str(statement)
         if 'FROM public.supervision_state' in sql:
@@ -84,7 +89,7 @@ class _ReadySession:
                 assert "CAST(:algorithm AS text)" in sql
                 assert "CAST(:roads_release AS text)" in sql
             return _ScalarResult(row=(984, 984, 0, 0, 0))
-        if "contype = 'f'" in sql:
+        if "workspace_restrict" in sql:
             return _ScalarResult(row=(False,))
         if "SELECT 1" in sql:
             return _ScalarResult()

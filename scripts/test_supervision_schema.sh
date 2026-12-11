@@ -14,6 +14,7 @@ case "${1:-}" in
   '') ;;
   --account-binding) task_tests=(tests/test_account_workspace_binding_pg.py) ;;
   --account-transition) task_tests=(tests/test_account_transition_pg.py) ;;
+  --verification-stack) task_tests=(tests/verification_stack.py) ;;
   --verification-accounts) task_tests=(tests/test_verification_accounts_pg.py) ;;
   --workspace-preflight) task_tests=(tests/test_workspace_preflight.py tests/test_workspace_preflight_pg.py tests/test_docker_context.py) ;;
   --workspace-legacy-main) task_tests=(tests/test_workspace_backfill_compat_pg.py) ;;
@@ -40,7 +41,7 @@ case "${1:-}" in
   --password-recovery-context) task_tests=(tests/test_password_recovery_api_pg.py tests/test_password_recovery_confirm_pg.py tests/test_password_recovery_context_pg.py) ;;
   --password-recovery-all) task_tests+=(tests/test_password_recovery_storage_pg.py tests/test_password_recovery_storage_runtime.py tests/test_password_recovery_mail.py tests/test_password_recovery_mail_pg.py tests/test_password_recovery_api_pg.py tests/test_password_recovery_confirm_pg.py tests/test_password_recovery_audit_pg.py tests/test_password_recovery_adversarial_pg.py tests/test_supervision_privacy.py) ;;
   --cleanup) task_tests+=(tests/test_supervision_cleanup_pg.py tests/test_supervision_cleanup_cli.py tests/test_supervision_history_coverage.py) ;;
-  *) echo 'Usage: test_supervision_schema.sh [--workspace-runtime|--workspace-legacy-main|--workspace-backfill|--workspace-preflight|--workspaces|--email-verification-mail|--email-verification|--agency-options|--public-agencies|--authorization|--sessions|--work|--api|--cleanup|--global|--global-auth|--global-provisioning|--global-api|--password-recovery|--password-recovery-mail|--password-recovery-api|--password-recovery-all]' >&2; exit 1 ;;
+  *) echo 'Usage: test_supervision_schema.sh [--account-binding|--account-transition|--verification-stack|--verification-accounts|--workspace-runtime|--workspace-legacy-main|--workspace-backfill|--workspace-preflight|--workspaces|--email-verification-mail|--email-verification|--agency-options|--public-agencies|--authorization|--sessions|--work|--api|--cleanup|--global|--global-auth|--global-provisioning|--global-api|--password-recovery|--password-recovery-mail|--password-recovery-api|--password-recovery-all]' >&2; exit 1 ;;
 esac
 if [[ "$#" -gt 1 ]]; then echo 'Only one fixed test mode is accepted.' >&2; exit 1; fi
 case "$task_image" in

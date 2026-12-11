@@ -182,9 +182,10 @@ async def set_supervisor_role(session_factory, *, user_id: UUID, role: str, reas
 async def create_supervisor(session_factory, *, email: str, full_name: str, password: str,
                             reason: str) -> RoleChangeResult:
     """Explicit creation only: existing accounts are never reset or overwritten."""
+    from app.services.account_identity import lock_email, matching_account_ids
     reason = _reason(reason)
     try:
-        email = str(TypeAdapter(EmailStr).validate_python(email)).lower()
+        email = str(TypeAdapter(EmailStr).validate_python(email)).strip().casefold()
         if not isinstance(full_name, str) or not 1 <= len(full_name.strip()) <= 200:
             raise ValueError()
         full_name = full_name.strip()
@@ -199,7 +200,8 @@ async def create_supervisor(session_factory, *, email: str, full_name: str, pass
     password_hash = CryptContext(schemes=['bcrypt'], deprecated='auto').hash(password)
     async with session_factory() as session, session.begin():
         operator = await _operator(session)
-        if await session.scalar(select(Users.id).where(func.lower(Users.email) == email).limit(1)):
+        await lock_email(session, email)
+        if await matching_account_ids(session, email):
             raise ProvisioningError('An account with this email already exists; specify its UUID for an explicit transition.')
         user = Users(id=uuid4(), email=email, full_name=full_name, password_hash=password_hash,
                      role='supervisor', company_id=None)

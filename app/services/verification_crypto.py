@@ -19,13 +19,20 @@ class VerificationError(RecoveryError):
         super().__init__(code)
 
 
-def payload_values(payload, *, request=False):
+def payload_values(payload, *, request=False, old_address_notice=False):
     allowed = {'email', 'language', 'full_name'} if request else {'email', 'language', 'user_id', 'token'}
     try:
         if not isinstance(payload, dict) or set(payload) - allowed or payload.get('language') not in {'en', 'de', 'fr', 'it'}:
             raise ValueError()
-        address = str(EMAIL.validate_python(payload['email'])).strip().casefold()
-        if len(address) > 254:
+        try:
+            address = str(EMAIL.validate_python(payload['email'])).strip().casefold()
+        except ValueError:
+            # A legacy login may have been a free-form identifier. Record an
+            # undeliverable notification without retaining or emailing that value.
+            if not old_address_notice or set(payload) != {'email', 'language', 'user_id'}:
+                raise
+            address = None
+        if address is not None and len(address) > 254:
             raise ValueError()
         if 'full_name' in payload and (not isinstance(payload['full_name'], str) or not 1 <= len(payload['full_name']) <= 200):
             raise ValueError()
@@ -90,7 +97,7 @@ def unseal_request(row, settings):
 
 def seal_job(payload, id, purpose, kind, settings):
     try:
-        return seal(payload_values(payload), id, purpose + ':' + kind, settings, namespace=JOB_NAMESPACE)
+        return seal(payload_values(payload, old_address_notice=kind == 'email_changed_notice' and purpose == 'email_change'), id, purpose + ':' + kind, settings, namespace=JOB_NAMESPACE)
     except (RecoveryError, KeyError, ValueError):
         raise VerificationError() from None
 
@@ -98,6 +105,7 @@ def seal_job(payload, id, purpose, kind, settings):
 def unseal_job(row, settings):
     try:
         context = {**row, 'purpose': row['purpose'] + ':' + row['delivery_kind']}
-        return payload_values(unseal(context, settings, namespace=JOB_NAMESPACE))
+        return payload_values(unseal(context, settings, namespace=JOB_NAMESPACE),
+            old_address_notice=row['delivery_kind'] == 'email_changed_notice' and row['purpose'] == 'email_change')
     except RecoveryError:
         raise VerificationError() from None

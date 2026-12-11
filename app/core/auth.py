@@ -22,6 +22,7 @@ from app.core.session_validity import validate_session_binding
 from app.services.security_audit import get_security_audit
 from app.core.supervisor_permissions import enforce_supervisor_route, enforce_route_roles
 from app.core.supervision_definitions import STORED_ROLES
+from app.services.account_identity import matching_account_ids
 from app.services.identity_agency import is_global_supervisor
 
 settings = get_settings()
@@ -49,7 +50,7 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
     encoded_jwt = jwt.encode(to_encode, settings.secret_key, algorithm=settings.algorithm)
     return encoded_jwt
 
-async def eligible_account(db, user):
+async def eligible_account(db, user_id, email, role):
     from app.core.workspaces import workspace_mode
     if not workspace_mode():
         return True
@@ -60,23 +61,18 @@ async def eligible_account(db, user):
     return bool(await db.scalar(text("""SELECT EXISTS(SELECT FROM public.email_verification_accounts e
         WHERE e.user_id=:id AND e.email=:email AND
           (e.state IN ('verified_active','legacy_active') OR (e.state='operator_exempt' AND :role='supervisor')))"""),
-        {'id': user.id, 'email': user.email, 'role': user.role}))
+        {'id': user_id, 'email': email, 'role': role}))
 
 
 async def authenticate_user(email: str, password: str, db: AsyncSession) -> Optional[Users]:
     """Authenticate user with email and password"""
-    normalized_email = email.strip().casefold()
-    result = await db.execute(
-        select(Users).where(func.lower(Users.email) == normalized_email).limit(2).with_for_update()
-    )
-    matches = list(result.scalars().all())
-    # Refuse ambiguous legacy case variants instead of authenticating an
-    # arbitrary row. New writes are normalized by the routers.
-    user = matches[0] if len(matches) == 1 else None
-    
-    if not user:
+    matches = await matching_account_ids(db, email)
+    if len(matches) != 1:
         return None
-    if not verify_password(password, user.password_hash) or not await eligible_account(db, user):
+    user = await db.scalar(select(Users).where(Users.id == matches[0]).with_for_update())
+    if user is None or user.email.strip().casefold() != email.strip().casefold():
+        return None
+    if not verify_password(password, user.password_hash) or not await eligible_account(db, user.id, user.email, user.role):
         return None
     return user
 
@@ -104,7 +100,7 @@ async def verify_jwt_token(
     try:
         result = await db.execute(select(Users).where(Users.id == user_id))
         user = result.scalar_one_or_none()
-        if user is None or user.role not in STORED_ROLES or not await eligible_account(db, user):
+        if user is None or user.role not in STORED_ROLES or not await eligible_account(db, user.id, user.email, user.role):
             raise credentials_exception
         if user.company_id is None and not is_global_supervisor(user):
             raise HTTPException(status_code=503, detail='Authentication is temporarily unavailable.')

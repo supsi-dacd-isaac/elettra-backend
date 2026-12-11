@@ -87,7 +87,7 @@ def event_metadata(action, metadata, *, allowed_endpoints=()):
                     pass
     if action.startswith('auth.'):
         endpoint = metadata.get('endpoint')
-        if isinstance(endpoint, str) and (endpoint in {'login', 'register', 'password_reset_request', 'password_reset_confirm'} or endpoint in allowed_endpoints):
+        if isinstance(endpoint, str) and (endpoint in {'login', 'register', 'password_reset_request', 'password_reset_confirm', 'email_verification_confirm'} or endpoint in allowed_endpoints):
             result['endpoint'] = endpoint
         if isinstance(metadata.get('dimension'), str) and metadata['dimension'] in {'ip', 'account', 'pair'}:
             result['dimension'] = metadata['dimension']

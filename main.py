@@ -20,6 +20,7 @@ from app.core.auth_attempts import validate_auth_attempts_schema
 from app.core.supervision_schema import validate_supervision_schema
 from app.core.workspace_storage import validate_workspace_storage
 from app.core.workspaces import validate_account_transition, validate_workspace_policies
+from app.core.email_verification_config import validate_verification_api
 from app.core.password_recovery_config import validate_recovery_api
 from app.core.security_audit_config import validate_security_audit_configuration
 from app.services.security_audit import get_security_audit
@@ -220,19 +221,30 @@ async def validate_elevation_jobs_schema(session) -> None:
     cleanup_fk_result = await session.execute(
         text(
             """
-            SELECT EXISTS (
-                SELECT 1
-                FROM pg_constraint
-                WHERE conrelid = 'public.elevation_profile_cleanup_jobs'::regclass
-                  AND contype = 'f'
+            WITH workspace_column AS (
+                SELECT attnum FROM pg_attribute
+                WHERE attrelid='public.elevation_profile_cleanup_jobs'::regclass
+                  AND attname='personal_workspace_id' AND NOT attisdropped
+            ), foreign_keys AS (
+                SELECT (conkey=ARRAY[(SELECT attnum FROM workspace_column)]
+                    AND confrelid=to_regclass('public.personal_workspaces')
+                    AND confkey=ARRAY[(SELECT attnum FROM pg_attribute WHERE
+                        attrelid=to_regclass('public.personal_workspaces') AND attname='id' AND NOT attisdropped)]
+                    AND confdeltype='r' AND confupdtype='a' AND convalidated AND NOT condeferrable
+                ) IS TRUE AS workspace_restrict
+                FROM pg_constraint WHERE conrelid='public.elevation_profile_cleanup_jobs'::regclass
+                  AND contype='f'
             )
+            SELECT EXISTS (SELECT FROM foreign_keys WHERE NOT workspace_restrict)
+                OR (EXISTS (SELECT FROM workspace_column)
+                    AND NOT EXISTS (SELECT FROM foreign_keys WHERE workspace_restrict))
             """
         )
     )
     if bool(cleanup_fk_result.scalar_one()):
         raise RuntimeError(
-            "migration 006 is invalid; elevation_profile_cleanup_jobs must not "
-            "have a foreign key because the outbox must survive trip deletion"
+            "Invalid elevation cleanup reference: only the optional restricted workspace key is supported. "
+            "The outbox must survive trip deletion."
         )
 
     cleanup_index_result = await session.execute(
@@ -421,6 +433,7 @@ async def lifespan(app: FastAPI):
     validate_runtime_secrets(settings)
     validate_security_audit_configuration(settings)
     validate_recovery_api(settings)
+    validate_verification_api(settings)
     logger.info(f"🚌 {settings.app_name} v{settings.app_version} starting...")
     logger.info(f"Debug mode: {settings.debug}")
     logger.info(f"Database URL: {settings.database_url.split('@')[1] if '@' in settings.database_url else 'localhost'}")
@@ -432,7 +445,7 @@ async def lifespan(app: FastAPI):
         await validate_elevation_jobs_schema(release_session)
         await validate_auth_attempts_schema(release_session)
         await validate_supervision_schema(release_session, **({'password_recovery_enabled':True} if settings.password_recovery.enabled else {}), **({'email_verification_enabled':True} if settings.email_verification.enabled else {}))
-        await validate_account_transition(release_session, enabled=settings.personal_workspaces_enabled)
+        await validate_account_transition(release_session, enabled=settings.personal_workspaces_enabled, require_final=settings.email_verification.enabled)
         if settings.personal_workspaces_enabled:
             await validate_workspace_storage(release_session, principal="api")
             await validate_workspace_policies(release_session)
@@ -697,6 +710,13 @@ async def readiness_check(response: Response):
     
     services = {}
     overall_status = "healthy"
+    if settings.email_verification.enabled:
+        try:
+            validate_verification_api(settings)
+            services['email_verification'] = ServiceStatus(status='healthy',message='Verification configuration is ready.',last_checked=timestamp)
+        except RuntimeError:
+            services['email_verification'] = ServiceStatus(status='unhealthy',message='Verify workspace and CAPTCHA configuration.',last_checked=timestamp)
+            overall_status='unhealthy'
     if settings.password_recovery.enabled:
         try:
             validate_recovery_api(settings)
@@ -727,7 +747,7 @@ async def readiness_check(response: Response):
             await validate_elevation_jobs_schema(session)
             await validate_auth_attempts_schema(session)
             await validate_supervision_schema(session, **({'password_recovery_enabled':True} if settings.password_recovery.enabled else {}), **({'email_verification_enabled':True} if settings.email_verification.enabled else {}))
-            await validate_account_transition(session, enabled=settings.personal_workspaces_enabled)
+            await validate_account_transition(session, enabled=settings.personal_workspaces_enabled, require_final=settings.email_verification.enabled)
             if settings.personal_workspaces_enabled:
                 await validate_workspace_storage(session, principal="api")
                 await validate_workspace_policies(session)

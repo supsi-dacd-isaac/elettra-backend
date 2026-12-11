@@ -9,7 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.schema import CreateIndex
 
 from app.models import AuditEvents, AuthSessions, SupervisionState, PredictionRuns, OptimizationRuns, YearlyAnalysis, Users, SupervisionAgencyProvenance
-from app.core.supervision_definitions import GUARD_FUNCTION_BODIES, LEGACY_AUDIT_ACTIONS, LEGACY_SECURITY_ACTIONS, sql_text_array
+from app.core.supervision_definitions import GUARD_FUNCTION_BODIES, LEGACY_AUDIT_ACTIONS, LEGACY_SECURITY_ACTIONS, RECOVERY_SECURITY_ACTIONS, sql_text_array
 from app.core.email_verification_definitions import VERIFICATION_TABLE_NAMES
 from app.core.email_verification_storage import VERIFICATION_CATALOG_SQL, verification_schema_problems
 from app.core.password_recovery_definitions import RECOVERY_TABLE_NAMES
@@ -155,10 +155,12 @@ def schema_problems(catalog: dict, *, runtime_writer: bool = True, password_reco
                 problems.append(f"constraint {constraint.name}")
             elif kind == 'c':
                 expression = constraint.sqltext
-                if not recovery_installed and constraint.name == 'audit_events_action_check':
-                    expression = f'action = ANY ({sql_text_array(LEGACY_AUDIT_ACTIONS)})'
-                elif not recovery_installed and constraint.name == 'audit_events_action_category_check':
-                    expression = f"(category = 'security') = (action = ANY ({sql_text_array(LEGACY_SECURITY_ACTIONS)}))"
+                extra = RECOVERY_SECURITY_ACTIONS if recovery_installed else ()
+                transitioned = ('users','users_initial_agency_fkey') in constraints
+                if not transitioned and constraint.name == 'audit_events_action_check':
+                    expression = f'action = ANY ({sql_text_array(LEGACY_AUDIT_ACTIONS + extra)})'
+                elif not transitioned and constraint.name == 'audit_events_action_category_check':
+                    expression = f"(category = 'security') = (action = ANY ({sql_text_array(LEGACY_SECURITY_ACTIONS + extra)}))"
                 if _normalize(actual['expression']) != _normalize(expression):
                     problems.append(f"constraint definition {constraint.name}")
             elif kind != 'c' and actual['columns'] != [c.name for c in constraint.columns]:

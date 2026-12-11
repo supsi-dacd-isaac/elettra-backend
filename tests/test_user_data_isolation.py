@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.engine import make_url
 
 from app.core.config import get_cached_settings
-from test_support.captcha import CAPTCHA_TEST_TOKEN
+from test_support.account_fixture import seed_account
 
 
 AUTH = "/auth"
@@ -82,26 +82,14 @@ def _headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _register_and_login(
+def _seed_and_login(
     client: TestClient,
     *,
     agency_id: str,
     label: str,
-    role: str,
 ) -> dict[str, str]:
     email = f"tmp_isolation_{label}_{uuid.uuid4().hex}@example.com"
-    response = client.post(
-        f"{AUTH}/register",
-        json={
-            "company_id": agency_id,
-            "email": email,
-            "full_name": f"Isolation {label}",
-            "captcha_token": CAPTCHA_TEST_TOKEN,
-            "password": PASSWORD,
-        },
-    )
-    assert response.status_code == 200, response.text
-    user_id = response.json()["id"]
+    user_id = _run(seed_account(_dsn(), email, PASSWORD, agency_id))['id']
     response = client.post(
         f"{AUTH}/login", json={"email": email, "password": PASSWORD}
     )
@@ -643,12 +631,12 @@ def isolation_context(client: TestClient) -> Iterator[dict]:
     assert agency_id, "TEST_AGENCY_ID is required for staging isolation tests"
     ctx: dict = {"agency_id": agency_id}
     try:
-        ctx["a"] = _register_and_login(
-            client, agency_id=agency_id, label="a", role="admin"
+        ctx["a"] = _seed_and_login(
+            client, agency_id=agency_id, label="a"
         )
         _run(_set_user_role(ctx["a"]["id"], "admin"))
-        ctx["b"] = _register_and_login(
-            client, agency_id=agency_id, label="b", role="viewer"
+        ctx["b"] = _seed_and_login(
+            client, agency_id=agency_id, label="b"
         )
         ctx["a"]["resource"] = _create_primary_resources(
             client, user=ctx["a"], label="A"
@@ -898,8 +886,10 @@ def test_charging_stop_candidates_reject_mixed_foreign_and_missing_shifts(
 
 
 def test_agency_admin_can_manage_accounts_only_inside_own_agency(
-    client: TestClient, isolation_context: dict
+    client: TestClient, isolation_context: dict, monkeypatch
 ) -> None:
+    from app.routers import email_verification
+    monkeypatch.setitem(client.app.dependency_overrides, email_verification.accepting, lambda: object())
     ctx = isolation_context
     headers = _headers(ctx["a"]["token"])
 
@@ -932,7 +922,6 @@ def test_agency_admin_can_manage_accounts_only_inside_own_agency(
             "company_id": ctx["foreign"]["agency"],
             "email": f"forbidden_{uuid.uuid4().hex}@example.com",
             "full_name": "Forbidden foreign user",
-            "password": "Foreign!Passw0rdXy",
             "role": "analyst",
         },
     )

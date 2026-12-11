@@ -155,11 +155,16 @@ async def business_actor(request, db, user):
     return WorkspaceActor(user.id,user.role,context.agency_id)
 
 
-async def validate_account_transition(db, *, enabled):
+async def validate_account_transition(db, *, enabled, require_final=False):
     final = await db.scalar(text("""SELECT EXISTS (SELECT FROM pg_constraint
         WHERE conrelid=to_regclass('public.users') AND conname='users_initial_agency_fkey')"""))
     if not final:
+        if require_final:
+            raise RuntimeError("Email verification requires migration 023")
         return
+    if enabled and not await db.scalar(text("""SELECT has_table_privilege(current_user,
+            'public.email_verification_accounts', 'SELECT')""")):
+        raise RuntimeError('Workspace authentication requires access to account verification evidence')
     if not enabled and await db.scalar(text("""SELECT EXISTS (SELECT FROM public.personal_workspaces
             GROUP BY owner_user_id HAVING count(*)>1)""")):
         raise RuntimeError('Multiple personal workspaces require workspace-aware operation')

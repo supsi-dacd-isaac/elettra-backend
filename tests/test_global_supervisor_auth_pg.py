@@ -59,6 +59,11 @@ async def test_global_profile_changes_keep_scope_and_correctly_revoke_devices(gl
     else:
         payload={'full_name':'Updated supervisor'} if change=='name' else {'email':'global-updated@example.com'}
         response=await x.client.put('/auth/me',headers=first,json=payload)
+    if change == 'email':
+        assert response.status_code == 422
+        for credential in (first, second):
+            assert (await x.client.get('/auth/me',headers=credential)).json()['email'] == x.email
+        return
     assert response.status_code==200,response.text
     if change!='password':assert response.json()['company_id'] is None and response.json()['role']=='supervisor'
     for h in (first,second):assert (await x.client.get('/auth/me',headers=h)).status_code==(200 if change=='name' else 401)
@@ -111,7 +116,7 @@ async def test_global_login_audit_failure_rolls_back_session_and_success(global_
 async def test_global_profile_audit_failure_rolls_back_identity_and_keeps_session_valid(global_identity):
     x=global_identity;credential=headers(await login(x));before=await x.c.fetchrow('SELECT * FROM public.users WHERE id=$1',x.user)
     await x.c.execute("ALTER TABLE public.audit_events ADD CONSTRAINT reject_update CHECK(action<>'account.updated')")
-    response=await x.client.put('/auth/me',headers=credential,json={'email':'uncommitted@example.com'})
+    response=await x.client.put('/auth/me',headers=credential,json={'full_name':'Uncommitted name'})
     assert response.status_code==503
     assert await x.c.fetchrow('SELECT * FROM public.users WHERE id=$1',x.user)==before
     assert (await x.client.get('/auth/me',headers=credential)).status_code==200

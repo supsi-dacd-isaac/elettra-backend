@@ -122,8 +122,10 @@ async def test_account_changes_and_all_device_revocation(lifecycle, change):
         response = await x.client.put('/auth/me/password', headers=first, json={'current_password': PASSWORD, 'new_password': NEW_PASSWORD})
     else:
         response = await x.client.delete('/auth/me', headers=first)
-    assert response.status_code in {200, 204}, response.text
-    expected = 200 if change == 'name' else 401
+    assert response.status_code in ({422} if change == 'email' else {200, 204}), response.text
+    expected = 200 if change in {'name', 'email'} else 401
+    if change == 'email':
+        assert await x.c.fetchval('SELECT email FROM public.users WHERE id=$1', x.user) == x.email
     for credential in (first, second):
         assert (await x.client.get('/auth/me', headers=credential)).status_code == expected
     if change == 'password':

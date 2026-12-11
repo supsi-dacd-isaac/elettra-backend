@@ -1,4 +1,4 @@
-"""Opt-in verification mail settings; no registration route is activated here."""
+"""Verification configuration for the API and separate mail services."""
 import json
 import os
 from types import SimpleNamespace
@@ -24,11 +24,7 @@ VERIFICATION_ENV_PATHS = {
 
 
 class EmailVerificationSettings(PasswordRecoverySettings):
-    """Share validated mail/key primitives, with independent flags and keyrings.
-
-    The inherited request/confirm budgets are reserved for steps 4/5. They do
-    not start public endpoints, delivery, maintenance or application migrations.
-    """
+    """Independent verification flags and keys, with common mail and quota validation."""
     accept_requests: bool = True
     worker_database_url: SecretStr | None = Field(default=None, exclude=True, repr=False)
     maintenance_database_url: SecretStr | None = Field(default=None, exclude=True, repr=False)
@@ -87,3 +83,12 @@ def validate_verification_secrets(root):
         recovery_keys = {key_bytes(key) for key in (*recovery.encryption_keys.values(), *recovery.binding_keys.values())}
         if any(key_bytes(key) in recovery_keys for key in (*config.encryption_keys.values(), *config.binding_keys.values())):
             raise ValueError('Verification and password recovery must use separate keys')
+
+def validate_verification_api(root):
+    cfg = root.email_verification
+    if not cfg.enabled:
+        return
+    if not root.personal_workspaces_enabled:
+        raise RuntimeError('Email verification requires personal workspaces')
+    if cfg.accept_requests and getattr(root.turnstile, 'mode', None) != cfg.mode:
+        raise RuntimeError('Email verification requests require matching Turnstile configuration')
