@@ -537,7 +537,7 @@ class Users(Base):
     __table_args__ = (
         CheckConstraint(f'role = ANY ({sql_text_array(STORED_ROLES)})', name='users_role_check'),
         CheckConstraint(USER_AGENCY_CHECK, name='users_agency_check'),
-        ForeignKeyConstraint(['company_id'], ['gtfs_agencies.id'], ondelete='CASCADE', name='users_gtfs_agencies_id_fkey'),
+        ForeignKeyConstraint(['company_id'], ['gtfs_agencies.id'], ondelete='RESTRICT', name='users_initial_agency_fkey'),
         PrimaryKeyConstraint('id', name='users_pkey'),
         UniqueConstraint('email', name='users_email_key')
     )

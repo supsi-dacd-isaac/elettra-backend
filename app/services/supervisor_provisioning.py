@@ -206,6 +206,9 @@ async def create_supervisor(session_factory, *, email: str, full_name: str, pass
         operation_id = uuid4()
         session.add(user)
         await session.flush()
+        if await session.scalar(text("SELECT to_regclass('public.email_verification_accounts') IS NOT NULL")):
+            await session.execute(text("""INSERT INTO public.email_verification_accounts(user_id,email,state)
+                VALUES (:id,:email,'operator_exempt')"""), {'id': user.id, 'email': user.email})
         session.add(AuditEvents(actor_kind='system', category='activity', outcome='succeeded',
             owner_user_id=user.id, action='account.created', resource_type='user', resource_id=user.id,
             operation_id=operation_id, reason_code='operator_supervisor_creation',

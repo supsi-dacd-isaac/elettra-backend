@@ -155,6 +155,16 @@ async def business_actor(request, db, user):
     return WorkspaceActor(user.id,user.role,context.agency_id)
 
 
+async def validate_account_transition(db, *, enabled):
+    final = await db.scalar(text("""SELECT EXISTS (SELECT FROM pg_constraint
+        WHERE conrelid=to_regclass('public.users') AND conname='users_initial_agency_fkey')"""))
+    if not final:
+        return
+    if not enabled and await db.scalar(text("""SELECT EXISTS (SELECT FROM public.personal_workspaces
+            GROUP BY owner_user_id HAVING count(*)>1)""")):
+        raise RuntimeError('Multiple personal workspaces require workspace-aware operation')
+
+
 async def validate_workspace_policies(db):
     # An extra permissive policy could expose rows even when the expected policy exists.
     rows = (await db.execute(text("""

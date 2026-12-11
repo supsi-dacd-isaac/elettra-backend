@@ -12,7 +12,7 @@ from passlib.context import CryptContext
 from fastapi import HTTPException, status, Depends, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, update, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import get_settings
@@ -49,6 +49,20 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
     encoded_jwt = jwt.encode(to_encode, settings.secret_key, algorithm=settings.algorithm)
     return encoded_jwt
 
+async def eligible_account(db, user):
+    from app.core.workspaces import workspace_mode
+    if not workspace_mode():
+        return True
+    final = await db.scalar(text("""SELECT EXISTS(SELECT FROM pg_constraint
+        WHERE conrelid=to_regclass('public.users') AND conname='users_initial_agency_fkey')"""))
+    if not final:
+        return True
+    return bool(await db.scalar(text("""SELECT EXISTS(SELECT FROM public.email_verification_accounts e
+        WHERE e.user_id=:id AND e.email=:email AND
+          (e.state IN ('verified_active','legacy_active') OR (e.state='operator_exempt' AND :role='supervisor')))"""),
+        {'id': user.id, 'email': user.email, 'role': user.role}))
+
+
 async def authenticate_user(email: str, password: str, db: AsyncSession) -> Optional[Users]:
     """Authenticate user with email and password"""
     normalized_email = email.strip().casefold()
@@ -62,7 +76,7 @@ async def authenticate_user(email: str, password: str, db: AsyncSession) -> Opti
     
     if not user:
         return None
-    if not verify_password(password, user.password_hash):
+    if not verify_password(password, user.password_hash) or not await eligible_account(db, user):
         return None
     return user
 
@@ -90,7 +104,7 @@ async def verify_jwt_token(
     try:
         result = await db.execute(select(Users).where(Users.id == user_id))
         user = result.scalar_one_or_none()
-        if user is None or user.role not in STORED_ROLES:
+        if user is None or user.role not in STORED_ROLES or not await eligible_account(db, user):
             raise credentials_exception
         if user.company_id is None and not is_global_supervisor(user):
             raise HTTPException(status_code=503, detail='Authentication is temporarily unavailable.')

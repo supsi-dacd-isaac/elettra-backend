@@ -14,6 +14,7 @@ SUPERVISOR_ROUTES = frozenset({
     ('GET', '/auth/me'),
     ('PUT', '/auth/me'),
     ('PUT', '/auth/me/password'),
+    ('POST', '/auth/email-change/request'),
     ('POST', '/auth/logout'),
     ('GET', '/api/v1/agency/agencies/{agency_id}'),
     ('GET', '/api/v1/user/bus-manufacturers/'),

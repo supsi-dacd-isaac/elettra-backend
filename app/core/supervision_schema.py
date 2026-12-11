@@ -178,11 +178,14 @@ def schema_problems(catalog: dict, *, runtime_writer: bool = True, password_reco
     company = columns.get(('users', 'company_id'))
     if not company or company['nullable'] is not True or _normalize(company['type']) != 'uuid':
         problems.append('column users.company_id')
-    foreign_key = constraints.get(('users', 'users_gtfs_agencies_id_fkey'))
+    initial_agency = constraints.get(('users', 'users_initial_agency_fkey'))
+    legacy_agency = constraints.get(('users', 'users_gtfs_agencies_id_fkey'))
+    foreign_key = initial_agency or legacy_agency
     if (not foreign_key or not foreign_key['validated'] or foreign_key['kind'] != 'f'
             or foreign_key['columns'] != ['company_id']
             or _normalize(foreign_key['referenced_table']) != 'gtfs_agencies'
-            or foreign_key['delete_action'] != 'c' or foreign_key['update_action'] != 'a'):
+            or (initial_agency and legacy_agency) or foreign_key['delete_action'] != ('r' if initial_agency else 'c')
+            or foreign_key.get('referenced_columns') != ['id'] or foreign_key['update_action'] != 'a'):
         problems.append('foreign key users_gtfs_agencies_id_fkey')
     # Expansion accepts the legacy affiliated identity. Once explicitly installed,
     # the final cutover constraint must be validated and have its exact meaning.
