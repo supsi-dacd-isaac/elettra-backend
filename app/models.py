@@ -603,7 +603,8 @@ class GtfsTrips(Base):
         ForeignKeyConstraint(['route_id'], ['gtfs_routes.id'], name='gtfs_trips_route_id_fkey'),
         ForeignKeyConstraint(['service_id'], ['gtfs_calendar.id'], name='gtfs_trips_service_fk'),
         PrimaryKeyConstraint('id', name='gtfs_trips_pkey'),
-        Index('gtfs_trips_trip_id_udx', 'trip_id', unique=True)
+        Index('gtfs_trips_trip_id_udx', 'trip_id', unique=True),
+        Index('gtfs_trips_route_id_idx', 'route_id'),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text('gen_random_uuid()'))

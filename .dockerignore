@@ -84,4 +84,5 @@ ops/**
 !db/migrations/023_workspace_account_transition.sql
 !db/migrations/024_workspace_historical_access.sql
 !db/migrations/025_workspace_elevation_outbox.sql
+!db/migrations/026_gtfs_trips_route_index.sql
 !scripts/workspace_visibility.py

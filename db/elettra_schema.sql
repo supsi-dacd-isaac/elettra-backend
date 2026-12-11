@@ -3404,3 +3404,10 @@ SET LOCAL lock_timeout = '5s';
 ALTER TABLE public.elevation_profile_cleanup_jobs
     DROP CONSTRAINT IF EXISTS elevation_profile_cleanup_jobs_personal_workspace_id_fkey;
 COMMIT;
+
+-- Incremental schema transition: 026_gtfs_trips_route_index.sql
+-- Look up an agency's trips by its route IDs when computing GTFS editions.
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+CREATE INDEX IF NOT EXISTS gtfs_trips_route_id_idx ON public.gtfs_trips (route_id);
+COMMIT;

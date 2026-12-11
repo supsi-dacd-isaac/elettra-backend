@@ -45,6 +45,9 @@ work in the workspace for their original company.
    Apply `db/migrations/025_workspace_elevation_outbox.sql` before restarting the
    elevation worker. The cleanup queue retains its workspace stamp and can outlive
    the deleted trip or workspace. The API and worker both check the queue schema.
+   Apply `db/migrations/026_gtfs_trips_route_index.sql` during this maintenance
+   window. It indexes trips by route so the vehicle-block list can resolve GTFS
+   editions using the active agency’s routes.
 5. The restricted API login needs its normal application grants,
    `elettra_workspace_api` and `elettra_verification_api`. Give the separate
    mail worker `elettra_verification_worker` and maintenance login

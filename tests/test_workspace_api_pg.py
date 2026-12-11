@@ -152,3 +152,56 @@ async def test_workspace_readiness_and_unscoped_readonly_inventory(active):
     async with x.db.sessions() as db:
         with pytest.raises(RuntimeError, match='row policies'):
             await validate_workspace_policies(db)
+
+
+@pytest.mark.asyncio
+async def test_historical_shift_catalog_uses_agency_routes_after_adding_a_workspace(active):
+    from unittest.mock import AsyncMock
+    from sqlalchemy import text
+    from sqlalchemy.dialects import postgresql
+    from app.core.workspaces import WorkspaceContext, bind_workspace
+    from app.services.gtfs_datasets import list_datasets
+    from app.services.workspace_backfill import checkpoint
+
+    x = active
+    await x.c.execute(f"GRANT elettra_verification_api TO {RUNTIME}")
+    await x.c.execute(f"""GRANT SELECT ON public.shifts, public.shifts_structures, public.gtfs_trips,
+        public.gtfs_routes, public.gtfs_calendar, public.elevation_profile_jobs TO {RUNTIME}""")
+    service = await x.c.fetchval("""INSERT INTO public.gtfs_calendar
+        (service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date)
+        VALUES ('weekday',1,1,1,1,1,0,0,'2026-01-01','2026-12-31') RETURNING id""")
+    route = await x.c.fetchval("INSERT INTO public.gtfs_routes(route_id,agency_id) VALUES ('home',$1) RETURNING id", x.agency)
+    trip = await x.c.fetchval("""INSERT INTO public.gtfs_trips(route_id,service_id,gtfs_service_id,trip_id)
+        VALUES ($1,$2,'weekday','home-trip') RETURNING id""", route, service)
+    bus = await x.c.fetchval("INSERT INTO public.buses(name,user_id) VALUES ('Historic bus',$1) RETURNING id", x.user)
+    shift = await x.c.fetchval("INSERT INTO public.shifts(name,bus_id) VALUES ('Historic block',$1) RETURNING id", bus)
+    await x.c.execute("INSERT INTO public.shifts_structures(trip_id,shift_id,sequence_number) VALUES ($1,$2,1)", trip, shift)
+    await checkpoint(x.db.admin_sessions, apply=True)
+    for migration in ('023_workspace_account_transition', '024_workspace_historical_access',
+                      '025_workspace_elevation_outbox', '026_gtfs_trips_route_index'):
+        await x.c.execute((ROOT / 'db/migrations' / f'{migration}.sql').read_text())
+    added = await x.client.post(BASE, headers=x.auth, json={'agency_id':str(x.other_agency)})
+    assert added.status_code == 200, added.text
+    for workspace, expected in ((x.initial, [str(shift)]), (added.json()['id'], [])):
+        result = await x.client.get('/api/v1/user/shifts/', headers={**x.auth, 'X-Workspace-ID':str(workspace)})
+        assert result.status_code == 200, result.text
+        assert [item['id'] for item in result.json()['items']] == expected
+        if expected:
+            assert result.json()['items'][0]['gtfs_datasets'][0]['valid_to'] == '2026-12-31'
+
+    # One route used by this account, many unrelated trips across the rest of the feed.
+    await x.c.execute("""WITH other_routes AS (
+        INSERT INTO public.gtfs_routes(route_id,agency_id)
+        SELECT 'other-' || n, $1 FROM generate_series(1,200) n RETURNING id, route_id
+    ) INSERT INTO public.gtfs_trips(route_id,service_id,gtfs_service_id,trip_id)
+      SELECT id, $2, 'weekday', route_id || '-' || n FROM other_routes CROSS JOIN generate_series(1,50) n""",
+        x.other_agency, service)
+    await x.c.execute("ANALYZE public.gtfs_routes; ANALYZE public.gtfs_trips")
+    capture = AsyncMock()
+    capture.execute.return_value = []
+    await list_datasets(capture, x.agency)
+    query = capture.execute.call_args.args[0].compile(dialect=postgresql.dialect(), compile_kwargs={'literal_binds':True})
+    async with x.db.sessions() as db:
+        await bind_workspace(db, WorkspaceContext(x.initial, x.user, x.agency))
+        plan = (await db.execute(text('EXPLAIN ' + str(query)))).scalars().all()
+        assert any('gtfs_trips_route_id_idx' in line for line in plan), '\n'.join(plan)
