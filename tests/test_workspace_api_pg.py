@@ -13,7 +13,7 @@ BASE = '/api/v1/workspaces'
 @pytest_asyncio.fixture
 async def active(lifecycle, monkeypatch):
     x = lifecycle
-    for name in ('017_password_recovery','018_email_verification','019_personal_workspaces','020_workspace_backfill_decisions'):
+    for name in ('017_password_recovery','018_email_verification','019_personal_workspaces','020_workspace_backfill_decisions','021_workspace_operations'):
         await x.c.execute((ROOT/'db/migrations'/f'{name}.sql').read_text())
     await x.c.execute(f'GRANT elettra_workspace_api TO {RUNTIME}')
     x.initial = await x.c.fetchval('INSERT INTO public.personal_workspaces(owner_user_id,agency_id) VALUES($1,$2) RETURNING id', x.user,x.agency)
@@ -53,3 +53,69 @@ async def test_admin_scope_stays_with_assigned_company(active):
     response = await x.client.get('/api/v1/agency/users/',headers={**auth,'X-Workspace-ID':second})
     assert response.status_code == 200
     assert {r['id'] for r in response.json()} == {str(x.user)}
+
+
+@pytest.mark.asyncio
+async def test_legacy_bus_keeps_its_identity_in_initial_workspace_only(active):
+    from app.services.workspace_backfill import checkpoint
+    x=active
+    foreign_model = await x.c.fetchval("INSERT INTO public.buses_models(name,user_id) VALUES('Other model',$1) RETURNING id",x.other_user)
+    bus = await x.c.fetchval("INSERT INTO public.buses(name,user_id,bus_model_id) VALUES('Historic',$1,$2) RETURNING id",x.user,foreign_model)
+    await checkpoint(x.db.admin_sessions, apply=True)
+    other = (await x.client.post(BASE, headers=x.auth, json={'agency_id':str(x.other_agency)})).json()['id']
+    for workspace, visible in [(x.initial,True),(other,False)]:
+        h = {**x.auth,'X-Workspace-ID':str(workspace)}
+        listed = await x.client.get('/api/v1/user/buses/',headers=h)
+        assert listed.status_code == 200, listed.text
+        assert (str(bus) in {r['id'] for r in listed.json()}) == visible
+        detail = await x.client.get(f'/api/v1/user/buses/{bus}',headers=h)
+        assert detail.status_code == (200 if visible else 404)
+        if visible:
+            assert detail.json()['bus_model_id'] == str(foreign_model)
+        assert (await x.client.get(f'/api/v1/user/bus-models/{foreign_model}',headers=h)).status_code == 404
+    assert (await x.client.get('/api/v1/user/buses/',headers=x.auth)).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_workspace_writes_and_names_are_separate_after_commit(active):
+    x=active
+    await x.c.execute(f'GRANT INSERT,UPDATE,DELETE ON public.buses TO {RUNTIME}')
+    other=(await x.client.post(BASE,headers=x.auth,json={'agency_id':str(x.other_agency)})).json()['id']
+    ids=[]
+    for ws in [str(x.initial),other]:
+        h={**x.auth,'X-Workspace-ID':ws}
+        resp=await x.client.post('/api/v1/user/buses/',headers=h,json={'name':'Fleet 1','user_id':str(x.user),'specs':{}})
+        assert resp.status_code==200,resp.text
+        ids.append(resp.json()['id'])
+        assert [v['id'] for v in (await x.client.get('/api/v1/user/buses/',headers=h)).json()]==[ids[-1]]
+    h={**x.auth,'X-Workspace-ID':other}
+    assert (await x.client.put('/api/v1/user/buses/'+ids[0],headers=h,json={'name':'Wrong tab'})).status_code==404
+
+
+@pytest.mark.asyncio
+async def test_private_auxiliary_trip_and_depot_cannot_cross_company_tabs(active):
+    from sqlalchemy import text
+    from app.core.workspaces import WorkspaceContext, bind_workspace
+    x = active
+    second = (await x.client.post(BASE, headers=x.auth, json={'agency_id':str(x.other_agency)})).json()['id']
+    route = await x.c.fetchval("INSERT INTO public.gtfs_routes(route_id,agency_id) VALUES('line',$1) RETURNING id",x.agency)
+    calendar = await x.c.fetchval("""INSERT INTO public.gtfs_calendar(service_id,monday,tuesday,wednesday,thursday,
+        friday,saturday,sunday,start_date,end_date) VALUES('service',1,1,1,1,1,0,0,'2020-01-01','2030-01-01') RETURNING id""")
+    await x.c.execute(f'GRANT SELECT,INSERT ON public.gtfs_trips,public.gtfs_stops,public.depots,public.gtfs_stops_times,public.elevation_profile_jobs TO {RUNTIME}')
+    await x.c.execute(f'GRANT SELECT ON public.gtfs_routes TO {RUNTIME}')
+    async with x.db.sessions() as db:
+        await bind_workspace(db,WorkspaceContext(x.initial,x.user,x.agency))
+        stop = await db.scalar(text("INSERT INTO public.gtfs_stops(stop_id) VALUES('private') RETURNING id"))
+        await db.execute(text("INSERT INTO public.depots(name,user_id,stop_id) VALUES('Place',:owner,:stop)"),{'owner':x.user,'stop':stop})
+        trip = await db.scalar(text("""INSERT INTO public.gtfs_trips(route_id,service_id,gtfs_service_id,trip_id,status)
+            VALUES(:route,:calendar,'service','private','depot') RETURNING id"""),{'route':route,'calendar':calendar})
+        await db.execute(text('INSERT INTO public.gtfs_stops_times(trip_id,stop_id,stop_sequence) VALUES(:trip,:stop,1)'),dict(trip=trip,stop=stop))
+        await db.execute(text("""INSERT INTO public.elevation_profile_jobs(trip_id,payload,output_object_name)
+            VALUES(:trip,jsonb_build_object('owner_user_id',cast(:owner AS text)),'synthetic')"""),dict(trip=trip,owner=str(x.user)))
+        await db.commit()
+        assert await db.scalar(text('SELECT count(*) FROM depots')) == 1
+    async with x.db.sessions() as db:
+        from uuid import UUID
+        await bind_workspace(db,WorkspaceContext(UUID(second),x.user,x.other_agency))
+        for table in ('depots','gtfs_stops','gtfs_trips','gtfs_stops_times','elevation_profile_jobs'):
+            assert await db.scalar(text('SELECT count(*) FROM public.'+table)) == 0

@@ -79,3 +79,4 @@ ops/**
 !db/migrations/019_personal_workspaces.sql
 !scripts/workspace_backfill.py
 !db/migrations/020_workspace_backfill_decisions.sql
+!db/migrations/021_workspace_operations.sql

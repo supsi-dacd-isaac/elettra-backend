@@ -19,6 +19,7 @@ from app.core.config import get_cached_settings, validate_runtime_secrets
 from app.core.auth_attempts import validate_auth_attempts_schema
 from app.core.supervision_schema import validate_supervision_schema
 from app.core.workspace_storage import validate_workspace_storage
+from app.core.workspaces import validate_workspace_policies
 from app.core.password_recovery_config import validate_recovery_api
 from app.core.security_audit_config import validate_security_audit_configuration
 from app.services.security_audit import get_security_audit
@@ -433,6 +434,7 @@ async def lifespan(app: FastAPI):
         await validate_supervision_schema(release_session, **({'password_recovery_enabled':True} if settings.password_recovery.enabled else {}))
         if settings.personal_workspaces_enabled:
             await validate_workspace_storage(release_session, principal="api")
+            await validate_workspace_policies(release_session)
         await validate_session_auth_activation(release_session)
         if os.getenv("ELETTRA_TESTING") != "1":
             prediction_count, optimization_count = (
@@ -569,6 +571,9 @@ async def supervision_cache_control(request, call_next):
     if request.url.path == '/api/v1/supervision' or request.url.path.startswith('/api/v1/supervision/'):
         response.headers['Cache-Control'] = 'private, no-store'
         response.headers.append('Vary', 'Authorization')
+    elif 'x-workspace-id' in request.headers or request.url.path.startswith('/api/v1/workspaces'):
+        response.headers['Cache-Control'] = 'private, no-store'
+        response.headers.append('Vary', 'Authorization, X-Workspace-ID')
     return response
 
 
@@ -721,6 +726,7 @@ async def readiness_check(response: Response):
             await validate_supervision_schema(session, **({'password_recovery_enabled':True} if settings.password_recovery.enabled else {}))
             if settings.personal_workspaces_enabled:
                 await validate_workspace_storage(session, principal="api")
+                await validate_workspace_policies(session)
             await validate_session_auth_activation(session)
             elevation_jobs = await elevation_job_health_metadata(session)
             response_time = (time.time() - start_time) * 1000

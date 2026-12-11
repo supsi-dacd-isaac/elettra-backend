@@ -118,6 +118,8 @@ async def verify_jwt_token(
         raise
     
     from app.services.work_audit import bind_work_actor
+    from app.core.workspaces import business_actor
+    user = await business_actor(request, db, user)
     await bind_work_actor(db, request, user)
     return user
 

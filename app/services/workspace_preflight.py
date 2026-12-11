@@ -289,7 +289,7 @@ async def _read_inventory(connection, max_resources, max_rows):
     if not 1 <= max_resources <= 1_000_000 or not 1 <= max_rows <= 5_000_000:
         raise PreflightIncomplete()
     # RLS/views/foreign tables could hide or execute data; refuse incomplete views.
-    relations = await connection.fetch("SELECT c.relname,c.relkind::text AS relkind,c.relrowsecurity FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname=ANY($1::text[])", list(SOURCE_TABLES))
+    relations = await connection.fetch("SELECT c.relname,c.relkind::text AS relkind,(c.relrowsecurity AND (row_security_active(c.oid) OR NOT EXISTS         (SELECT FROM pg_policy p WHERE p.polrelid=c.oid AND p.polname='ws_unscoped'))) AS relrowsecurity FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname=ANY($1::text[])", list(SOURCE_TABLES))
     if len(relations)!=len(SOURCE_TABLES) or any(r['relkind']!='r' or r['relrowsecurity'] for r in relations):
         raise PreflightIncomplete()
     data = Assessment(max_resources=max_resources, max_links=max_rows)
