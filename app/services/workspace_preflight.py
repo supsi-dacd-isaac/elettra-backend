@@ -233,7 +233,9 @@ QUERIES = {
     'stops': """WITH candidates AS MATERIALIZED (
       SELECT stop_id id FROM public.depots WHERE stop_id IS NOT NULL UNION
       SELECT st.stop_id FROM public.gtfs_stops_times st JOIN public.gtfs_trips t ON t.id=st.trip_id WHERE t.status<>'gtfs'),
-      shared AS MATERIALIZED (SELECT DISTINCT st.stop_id FROM candidates c JOIN public.gtfs_stops_times st ON st.stop_id=c.id
+      candidate_calls AS MATERIALIZED (SELECT st.stop_id,st.trip_id FROM public.gtfs_stops_times st
+        WHERE EXISTS (SELECT FROM candidates c WHERE c.id=st.stop_id)),
+      shared AS MATERIALIZED (SELECT DISTINCT st.stop_id FROM candidate_calls st
         JOIN public.gtfs_trips t ON t.id=st.trip_id WHERE t.status='gtfs')
       SELECT s.id,shared.stop_id IS NOT NULL shared FROM candidates c JOIN public.gtfs_stops s ON s.id=c.id
         LEFT JOIN shared ON shared.stop_id=s.id ORDER BY s.id""",
@@ -284,7 +286,7 @@ async def collect(connection, *, max_resources=250_000, max_rows=1_000_000):
     return data.report(schema)
 
 
-async def _read_inventory(connection, max_resources, max_rows):
+async def _read_inventory(connection, max_resources, max_rows, *, replay_v1=False):
     """Internal shared scan. Callers establish a read-only snapshot or lock all sources."""
     if not 1 <= max_resources <= 1_000_000 or not 1 <= max_rows <= 5_000_000:
         raise PreflightIncomplete()
@@ -363,7 +365,8 @@ async def _read_inventory(connection, max_resources, max_rows):
             data.owner(node,row.get('user_id'),direct=row.get('user_id') is not None)
             data.agency(node,row.get('agency_id_at_creation'))
             if row.get('valid_shape') is False:node.invalid=True;node.reasons.add('invalid_metadata_shape')
-            if name=='bus':data.link(node,'model',row['bus_model_id'],required=True)
+            if name == 'bus':
+                data.link(node, 'model', row['bus_model_id'], required=replay_v1)
             if name=='depot' and row['stop_id'] is not None:
                 # Stops are loaded later; link in the postprocessing pass.
                 node._stop=row['stop_id']
@@ -393,7 +396,9 @@ async def _read_inventory(connection, max_resources, max_rows):
         if node.kind in {'prediction','optimization'}:
             for kind,id in list(node.dependencies):
                 if kind=='shift' and (kind,id) in data.resources:
-                    data.resources[(kind,id)].owners.update(node.owners)
+                    shift = data.resources[kind, id]
+                    if replay_v1 or not any(parent == 'bus' for parent, _ in shift.dependencies):
+                        shift.owners.update(node.owners)
         if node.kind=='prediction':
             for kind,id in list(node.dependencies):
                 if kind=='analysis' and (kind,id) in data.resources:data.link(data.resources[(kind,id)],'prediction',node.id)

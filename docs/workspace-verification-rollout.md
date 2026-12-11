@@ -16,7 +16,11 @@ work in the workspace for their original company.
    `WORKSPACE_PREFLIGHT_DATABASE_URL`. Review owners, unresolved references, and
    data that were accessible historically. Freeze writers for the final pass,
    including API replicas, simulations, elevation and mail workers. Allow active
-   jobs to finish or record their durable IDs for resumption.
+   jobs to finish or record their durable IDs for resumption. With the previous
+   API's database credentials in `WORKSPACE_VISIBILITY_DATABASE_URL`, capture
+   the identifiers visible to each ordinary account while writers are stopped:
+   `python -m scripts.workspace_visibility --capture /var/tmp/elettra-visibility.json`.
+   Use the new checkout's script and a new private file outside Git.
    [Preflight and evidence](workspace-preflight.md)
 3. Apply missing versioned migrations in order as the migration owner. Verify
    the existing supervision/session schema and activation, then apply 017–020
@@ -32,12 +36,23 @@ work in the workspace for their original company.
    evidence, snapshots remaining pre-transition accounts as legacy and protects
    the original agency reference against cascading deletion. A failed check
    rolls back the transaction. Resolve the reported discrepancy on the restored
-   copy before attempting cutover again.
+   copy before attempting cutover again. Apply
+   `db/migrations/024_workspace_historical_access.sql` before admitting any
+   workspace writes. It resolves the unique historical reader using the original
+   API rules and binds each readable record to that user's initial workspace.
+   The migration preserves the v1 journal and business payloads. Its first run
+   requires a single-company snapshot; a completed migration can be rerun.
 5. The restricted API login needs its normal application grants,
    `elettra_workspace_api` and `elettra_verification_api`. Give the separate
    mail worker `elettra_verification_worker` and maintenance login
    `elettra_verification_maintainer`. Keep recovery principals and keyrings
-   separate. Enable backend `personal_workspaces_enabled: true` and frontend
+   separate. Using the restricted production-equivalent API login on the
+   migrated copy, run `python -m scripts.workspace_visibility --compare /var/tmp/elettra-visibility.json`
+   against the same frozen data. The command compares per-account counts and
+   SHA-256 digests of sorted record IDs across fleet, operational data, simulations,
+   annual analyses, revisions and individual trip results. Differences return
+   a failing exit status, including a change of IDs with equal counts.
+   Enable backend `personal_workspaces_enabled: true` and frontend
    `PERSONAL_WORKSPACES_ENABLED=true` together. Vite development uses
    `VITE_PERSONAL_WORKSPACES_ENABLED=true`.
 6. Configure `EMAIL_VERIFICATION_ENABLED=true`, matching verification and

@@ -21,6 +21,7 @@ async def environment(active, monkeypatch):
     x = active
     cfg = verification_settings()
     await x.c.execute((ROOT/"db/migrations/023_workspace_account_transition.sql").read_text())
+    await x.c.execute((ROOT/"db/migrations/024_workspace_historical_access.sql").read_text())
     await x.c.execute(f'GRANT elettra_verification_api TO {RUNTIME}')
     monkeypatch.setattr(get_cached_settings(), 'email_verification', cfg)
     monkeypatch.setattr(get_cached_settings(), 'turnstile', TurnstileSettings(mode='local',secret_key=CAPTCHA_TEST_SECRET))

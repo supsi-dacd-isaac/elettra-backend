@@ -105,6 +105,16 @@ reads will also need to account for historically accessible unassigned records.
 Step 7 does not enable scoped reads or certify that future cutover. The legacy
 agency-to-account delete cascade remains scheduled for step 18.
 
+## Final historical access reconciliation
+
+The v1 journal remains reproducible across retries. Its dependency classifications
+also flag opaque saved identifiers and incomplete historical relationships. At
+cutover migration 024 uses the original API read rules to restore each eligible
+record to its reader's initial workspace. A missing optional bus model, a VECTO
+release identifier or another account's reference to a shift cannot by itself
+remove the original reader's access. Per-account verification and the required
+migration order are in the [rollout guide](workspace-verification-rollout.md).
+
 ## Verification
 
 ```bash

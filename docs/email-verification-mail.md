@@ -9,7 +9,7 @@ browser tab. [Account API](email-verification-contract.md) · [Deployment guide]
 
 Use an `email_verification` YAML section or the variables below. The flag
 defaults to false, independently of password recovery. Existing installations
-need no new secrets while disabled. Enable personal workspaces and apply migration 023 before accepting requests.
+need no new secrets while disabled. Enable personal workspaces and complete migrations 023 and 024 before accepting requests.
 
 | Variable | Meaning |
 | --- | --- |

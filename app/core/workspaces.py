@@ -159,9 +159,11 @@ async def validate_account_transition(db, *, enabled, require_final=False):
     final = await db.scalar(text("""SELECT EXISTS (SELECT FROM pg_constraint
         WHERE conrelid=to_regclass('public.users') AND conname='users_initial_agency_fkey')"""))
     if not final:
-        if require_final:
-            raise RuntimeError("Email verification requires migration 023")
+        if require_final or enabled:
+            raise RuntimeError("Personal workspaces and email verification require migrations 023 and 024")
         return
+    if enabled and not await db.scalar(text("SELECT to_regclass('public.workspace_history_cutover') IS NOT NULL")):
+        raise RuntimeError("Personal workspaces require historical access migration 024")
     if enabled and not await db.scalar(text("""SELECT has_table_privilege(current_user,
             'public.email_verification_accounts', 'SELECT')""")):
         raise RuntimeError('Workspace authentication requires access to account verification evidence')
@@ -189,6 +191,8 @@ async def validate_workspace_policies(db):
         WHERE n.nspname='public' AND c.relname=ANY(CAST(:tables AS text[]))
         GROUP BY c.oid,c.relname"""), {'tables':list(SCOPED_TABLES)})).all()
     shared = {'buses','gtfs_trips','gtfs_stops','gtfs_stops_times'}
+    if await db.scalar(text("SELECT to_regclass('public.workspace_history_cutover') IS NOT NULL")):
+        shared.add('trip_predictions')
     if len(rows) != len(SCOPED_TABLES) or any(
         not r.active or not r.valid or set(r.policies) != ({'ws_scoped','ws_unscoped'} | ({'ws_shared_read'} if r.relname in shared else set()))
         for r in rows

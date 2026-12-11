@@ -347,13 +347,18 @@ def gtfs_stop_accessible_filter(user_id: UUID, company_id: UUID):
             GtfsRoutes.agency_id == company_id,
         )
     )
+    return depot_stop_access_filter(user_id, agency_gtfs_stop)
+
+
+def depot_stop_access_filter(user_id: UUID, shared_stop=False):
+    """For a known private stop only a uniquely owned depot can grant access."""
     owned_depot = exists(
         select(1).where(Depots.stop_id == GtfsStops.id, Depots.user_id == user_id)
     )
     foreign_depot = exists(
         select(1).where(Depots.stop_id == GtfsStops.id, Depots.user_id != user_id)
     )
-    return and_(or_(agency_gtfs_stop, owned_depot), not_(foreign_depot))
+    return and_(or_(shared_stop, owned_depot), not_(foreign_depot))
 
 
 async def get_accessible_gtfs_stop(

@@ -159,7 +159,9 @@ async def programme_evidence(connection, inventory):
 
 
 async def build_plan(session, connection, max_resources, max_rows):
-    inventory, _ = await _read_inventory(connection, max_resources, max_rows)
+    # Journal v1 is immutable, including the decisions made by earlier builds.
+    # Migration 024 independently reconciles actual historical access at cutover.
+    inventory, _ = await _read_inventory(connection, max_resources, max_rows, replay_v1=True)
     # A private auxiliary trip also needs all its private stops in the same scope.
     for stop in inventory.resources.values():
         if stop.kind == 'private_stop':

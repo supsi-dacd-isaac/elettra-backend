@@ -24,10 +24,12 @@ global read-only supervision surface.
 
 Migration 021 adds an immutable workspace stamp for newly created fleet, depot,
 shift and private GTFS records. Row policies use that stamp or the accepted 019
-link for historical rows. Foreign and unassigned resources are hidden. The
+link for historical rows. Migration 024 gives each additional historically readable
+record its original reader's workspace. Saved result metadata and references
+retain their content. A reference in a result confers no access to its target. The
 documented exception exposes a historical bus with a foreign model, read-only,
 in the original owner's initial workspace when the 020 journal records the
-ownership conflict. The original bus and model IDs are preserved.
+historical bus and original account. The original bus and model IDs are preserved.
 
 The authenticated runtime binds the workspace to every transaction on the
 request's database session, including transactions opened after commit. A
@@ -70,7 +72,7 @@ Use `scripts/test_supervision_schema.sh --workspace-runtime` for API, isolation
 and worker tests and `--workspace-legacy-main` for the pre-workspace application
 against the expanded schema. Both runners use disposable PostgreSQL data.
 Deploy the paired frontend with the workspace header and verified registration.
-Migration 023 finalizes account eligibility and protects the original agency
-reference. The [coordinated rollout guide](workspace-verification-rollout.md)
+Migrations 023 and 024 finalize account eligibility, protect the original agency
+reference and reconcile historical readers. The [coordinated rollout guide](workspace-verification-rollout.md)
 describes when to enable workspace mode and how to preserve additional workspaces
 and outstanding mail during rollback.

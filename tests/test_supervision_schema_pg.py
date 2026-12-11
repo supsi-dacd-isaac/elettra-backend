@@ -174,6 +174,7 @@ async def test_fresh_init_and_incremental_migration_have_matching_schema(databas
     await c.execute((ROOT/'db/migrations/021_workspace_operations.sql').read_text())
     await c.execute((ROOT/'db/migrations/022_workspace_simulations.sql').read_text())
     await c.execute((ROOT/'db/migrations/023_workspace_account_transition.sql').read_text())
+    await c.execute((ROOT/'db/migrations/024_workspace_historical_access.sql').read_text())
     incremental = await schema_snapshot(c)
     await c.execute('DROP SCHEMA public CASCADE; CREATE SCHEMA public')
     await c.execute(INIT.read_text())
@@ -207,7 +208,7 @@ async def test_upgrade_preserves_preexisting_work_without_inventing_history(data
 def test_canonical_dump_regeneration_preserves_migration_blocks(tmp_path):
     source = (ROOT / 'db/elettra_schema.sql').read_text()
     init = INIT.read_text()
-    for name in ('012_auth_attempt_counters.sql', '013_supervision_schema.sql', '014_simulation_audit_operation.sql', '015_supervision_history_floors.sql', '016_global_supervisor_storage.sql', '017_password_recovery.sql', '018_email_verification.sql', '019_personal_workspaces.sql', '020_workspace_backfill_decisions.sql', '021_workspace_operations.sql', '022_workspace_simulations.sql', '023_workspace_account_transition.sql'):
+    for name in ('012_auth_attempt_counters.sql', '013_supervision_schema.sql', '014_simulation_audit_operation.sql', '015_supervision_history_floors.sql', '016_global_supervisor_storage.sql', '017_password_recovery.sql', '018_email_verification.sql', '019_personal_workspaces.sql', '020_workspace_backfill_decisions.sql', '021_workspace_operations.sql', '022_workspace_simulations.sql', '023_workspace_account_transition.sql', '024_workspace_historical_access.sql'):
         sql = (ROOT / 'db/migrations' / name).read_text()
         assert sql in source
         assert sql in init
