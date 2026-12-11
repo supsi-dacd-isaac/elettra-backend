@@ -121,6 +121,47 @@ navigation never turns missing workspace context into a broader data view.
 | 5 | Both | Active-workspace recovery, refreshed identity, other-tab handling and stale-response regressions |
 | 6 | Both | Integrated checks, user guide and affected README updates, complete suites and local stack update |
 
+## Step 2 storage implementation
+
+Migration 027 prepares the removal functions and the restricted
+elettra_workspace_remover group. Apply it after the account/workspace cutover
+through migrations 023, 024 and 025. The account-reference foreign key is deferred so coordinated
+registration creates the user and its first workspace in one transaction.
+Removing the last referenced workspace fails at database commit.
+
+The private workspace_account_security table records the security agency,
+current account reference, original name-scope agency and number of automatic
+reference replacements. The existing recovery-generation trigger continues to
+record account edits. The ws_account_security function returns the security
+agency and the recovery generation corrected for automatic replacements.
+This preserves the version 1 binding inputs for already accepted proofs.
+Explicit password, email, role and authority edits keep their invalidation effect.
+Bus/model name scopes continue to use the original name-scope agency.
+
+The removal function locks the account and target workspace, checks blockers,
+chooses the surviving preference or catalogue-ordered fallback and updates the
+reference and preference before deletion. Runtime roles retain their table-level
+restrictions. Historical mapping checks precede any cascading mapping deletion.
+
+The cleanup outbox keeps its durable queue design without foreign keys.
+An insert/retry trigger locks the referenced workspace while pending work is
+accepted. A partial index supports the pending-work check. Terminal cleanup
+history can retain the removed workspace ID.
+
+The new group receives function execution privileges and schema usage.
+Membership is an explicit deployment action after step 3 integrates the API,
+security snapshots, administrator scope and mail workers. Grant snapshot reads
+to mail roles separately from removal capability. Step 2 exercises the storage
+functions on disposable databases. API exposure and application use of the
+security snapshot are implemented in step 3.
+
+Run the dedicated storage checks with the following commands.
+
+```sh
+taskset -c 0-7 bash scripts/test_supervision_schema.sh --workspace-removal
+SUPERVISION_TEST_POSTGRES_IMAGE=postgres:16-alpine taskset -c 0-7 bash scripts/test_supervision_schema.sh --workspace-removal
+```
+
 ## Acceptance and local verification
 
 Cover removal of an empty secondary workspace and an empty first workspace,
