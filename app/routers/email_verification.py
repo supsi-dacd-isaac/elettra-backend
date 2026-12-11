@@ -1,13 +1,16 @@
 """Explicit mailbox proof for public and authenticated account operations."""
 import hashlib
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
+from app.core.auth import get_current_user, require_admin, verify_password
+from app.core.workspaces import administrative_agency
+from app.services.auth_sessions import lock_user
 from app.core.config import get_cached_settings
 from app.core.turnstile import TurnstileVerificationError
 from app.database import get_async_session
@@ -133,3 +136,89 @@ async def complete(body, request, cfg, limits, db, audit, purpose):
 async def confirmation(body: Completion, request: Request, cfg=Depends(config), limits=Depends(limiter),
                        db=Depends(get_async_session), audit=Depends(get_security_audit)):
     return await complete(body, request, cfg, limits, db, audit, 'registration')
+
+
+class ChangeRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', hide_input_in_errors=True)
+    email: EmailStr = Field(max_length=254)
+    current_password: SecretStr = Field(min_length=1, max_length=1024, repr=False, exclude=True)
+    language: Literal['en','it','fr','de'] = 'en'
+
+
+class Invitation(BaseModel):
+    model_config = ConfigDict(extra='forbid', hide_input_in_errors=True)
+    email: EmailStr = Field(max_length=254)
+    full_name: Name
+    company_id: UUID
+    role: Literal['analyst','viewer','admin'] = 'analyst'
+    language: Literal['en','it','fr','de'] = 'en'
+
+
+@router.post('/email-verification/resend', status_code=202)
+async def resend(body: RecoveryRequest, request: Request, cfg=Depends(accepting), limits=Depends(limiter),
+                 captcha=Depends(auth.get_turnstile_verifier), db=Depends(get_async_session), audit=Depends(get_security_audit)):
+    email = await admit(body, request, 'resend', limits, captcha, audit)
+    await service.request_link(db, cfg, email, body.language, resend=True)
+    await db.commit()
+    return {'status': 'accepted'}
+
+
+@router.post('/email-change/request', status_code=202)
+async def change_request(body: ChangeRequest, request: Request, user=Depends(get_current_user),
+                         cfg=Depends(accepting), limits=Depends(limiter), db=Depends(get_async_session)):
+    await limits.enforce('resend', request, str(user.id))
+    email = str(body.email).strip().casefold()
+    await service.lock_email(db, email)
+    user = await lock_user(db, user.id)
+    if not verify_password(body.current_password.get_secret_value(), user.password_hash):
+        raise service.error(403, 'reauthentication')
+    await limits.delivery(email)
+    await service.request_link(db, cfg, email, body.language, purpose='email_change', role=None, subject=user)
+    await db.commit()
+    return {'status': 'accepted'}
+
+
+@router.post('/email-change/context')
+async def change_context(body: RecoveryProof, request: Request, cfg=Depends(config), limits=Depends(limiter),
+                         db=Depends(get_async_session)):
+    return await context(body, request, cfg, limits, db, 'email_change')
+
+
+@router.post('/email-change/confirm')
+async def change_confirmation(body: RecoveryProof, request: Request, cfg=Depends(config), limits=Depends(limiter),
+                              db=Depends(get_async_session), audit=Depends(get_security_audit)):
+    raw = await admit_proof(body, request, limits)
+    await service.change_email(db, cfg, raw, request, audit)
+    await db.commit()
+    return {'status': 'completed'}
+
+
+@router.post('/invitation/context')
+async def invitation_context(body: RecoveryProof, request: Request, cfg=Depends(config), limits=Depends(limiter),
+                             db=Depends(get_async_session)):
+    return await context(body, request, cfg, limits, db, 'invitation')
+
+
+@router.post('/invitation/confirm')
+async def accept_invitation(body: Completion, request: Request, cfg=Depends(config), limits=Depends(limiter),
+                            db=Depends(get_async_session), audit=Depends(get_security_audit)):
+    return await complete(body, request, cfg, limits, db, audit, 'invitation')
+
+
+invitations = APIRouter(route_class=VerificationRoute)
+
+
+@invitations.post('/users/', status_code=202)
+async def invite(body: Invitation, request: Request, admin=Depends(require_admin), cfg=Depends(accepting),
+                 limits=Depends(limiter), db=Depends(get_async_session)):
+    email = str(body.email).strip().casefold()
+    await service.lock_email(db, email)
+    admin = await lock_user(db, admin.id)
+    if administrative_agency(admin) != body.company_id:
+        raise HTTPException(403, 'Administrative agency scope required')
+    await limits.enforce('resend', request, email)
+    await limits.delivery(email)
+    await service.request_link(db, cfg, email, body.language, name=body.full_name, agency=body.company_id,
+                               role=body.role, purpose='invitation', subject=admin)
+    await db.commit()
+    return {'status': 'accepted'}

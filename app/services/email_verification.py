@@ -199,3 +199,26 @@ async def complete_account(db, cfg, data, request, audit, purpose):
     await db.execute(insert(PersonalWorkspaces).values(owner_user_id=user.id, agency_id=data.company_id))
     await consume(db, cfg, token, intent, user.email, now)
     await audit.activity(db, request, user, 'account.created', anonymous=True)
+
+
+async def change_email(db, cfg, raw, request, audit):
+    from app.services.auth_sessions import lock_user, revoke_sessions
+    token, intent, payload = await read_proof(db, cfg, raw, 'email_change', lock=True)
+    user = await lock_user(db, intent.user_id)
+    previous = user.email
+    now = await db.scalar(select(func.clock_timestamp()))
+    user.email = payload['email']
+    await db.flush()
+    evidence = dict(email=user.email, state='verified_active', recorded_at=now, verified_at=now)
+    await db.execute(pg_insert(Accounts).values(user_id=user.id, **evidence).on_conflict_do_update(
+        index_elements=[Accounts.user_id], set_=evidence))
+    await consume(db, cfg, token, intent, user.email, now)
+    await db.execute(update(Requests).where(Requests.user_id == user.id, Requests.id != intent.id,
+        Requests.invalidated_at.is_(None), Requests.consumed_at.is_(None)).values(invalidated_at=now,
+        payload_ciphertext=None, payload_nonce=None, encryption_key_version=None))
+    # The generation trigger also fences pre-change reset links and jobs. Only the
+    # recovery service may mutate those tables; the verification role needs no grants.
+    await revoke_sessions(db, user, request, audit, 'identity_changed', anonymous=True)
+    await audit.activity(db, request, user, 'account.updated', anonymous=True, metadata={'changed_fields':['email']})
+    await enqueue_job(db, cfg, email=previous, language=payload['language'], purpose='email_change',
+        intent=intent, created=now, expires=intent.expires_at, kind='email_changed_notice', user_id=user.id)

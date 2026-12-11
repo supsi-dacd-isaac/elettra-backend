@@ -582,6 +582,7 @@ app.include_router(email_verification.router, prefix="/auth", tags=["Email verif
 app.include_router(auth.router, prefix="/auth", tags=["Authentication"])
 app.include_router(password_recovery.router, prefix="/auth/password-reset", tags=["Password recovery"])
 app.include_router(workspaces.router, prefix="/api/v1/workspaces", tags=["Workspaces"])
+app.include_router(email_verification.invitations, prefix="/api/v1/agency", tags=["Agency"])
 app.include_router(agency.router, prefix="/api/v1/agency", tags=["Agency"])
 app.include_router(shift_planner.router, prefix="/api/v1/user/shift-planner", tags=["Shift planner"])
 app.include_router(user_router.router, prefix="/api/v1/user", tags=["User"])

@@ -137,18 +137,9 @@ async def update_user_profile(
     """Update current user profile information"""
     current_user = await lock_user(db, current_user.id)
     update_data = user_update.model_dump(exclude_unset=True)
-    original_email = current_user.email
-    
-    # Check if email is being changed and if it already exists
-    if "email" in update_data:
-        update_data["email"] = _normalized_email(str(update_data["email"]))
-    if 'email' in update_data and update_data['email'] != current_user.email:
-        if await _email_exists(db, update_data['email'], exclude_user_id=current_user.id):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Profile update could not be completed",
-            )
-    
+    if 'email' in update_data and _normalized_email(str(update_data.pop('email'))) != _normalized_email(current_user.email):
+        raise HTTPException(422, detail={'code': 'email_verification_required'})
+
     # Keep the self-service profile boundary explicit. Authorization fields are
     # managed only through the agency administration API.
     for field, value in update_data.items():
@@ -161,8 +152,6 @@ async def update_user_profile(
     
     if update_data:
         await audit.activity(db, request, current_user, 'account.updated', metadata={'changed_fields': sorted(update_data)})
-    if current_user.email != original_email:
-        await revoke_sessions(db, current_user, request, audit, 'identity_changed')
     await commit_account(db, audit)
     await db.refresh(current_user)
     

@@ -9,7 +9,7 @@ from app.core.turnstile_config import TurnstileSettings
 
 
 SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
-TurnstileAction = Literal["register", "login", "password_reset_request"]
+TurnstileAction = Literal["register", "login", "password_reset_request", "email_verification_request"]
 
 
 class TurnstileVerificationError(Exception):
@@ -40,7 +40,7 @@ class TurnstileVerifier:
         """
         if self.settings is None:
             raise TurnstileVerificationError("captcha_unavailable")
-        if action not in {"register", "login", "password_reset_request"}:
+        if action not in {"register", "login", "password_reset_request", "email_verification_request"}:
             raise ValueError("Unsupported Turnstile action")
         if token is None or token == "":
             raise TurnstileVerificationError("captcha_required")

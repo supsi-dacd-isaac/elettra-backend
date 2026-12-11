@@ -151,41 +151,6 @@ async def read_user(
         raise HTTPException(status_code=404, detail="User not found")
     return user
 
-@router.post("/users/", response_model=UsersRead)
-async def create_user(
-    request: Request,
-    user: UsersCreate,
-    db: AsyncSession = Depends(get_async_session),
-    current_user: Users = Depends(require_admin),
-    audit=Depends(get_security_audit),
-):
-    if user.company_id != administrative_agency(current_user):
-        raise HTTPException(
-            status_code=403,
-            detail="Administrators can only create users in their own agency",
-        )
-    # Include schema defaults (in particular the analyst role) while accepting
-    # only the explicit public contract declared by ``UsersCreate``.
-    user_data = user.model_dump()
-    normalized_email = _normalized_email(str(user_data["email"]))
-    if await _email_exists(db, normalized_email):
-        raise HTTPException(status_code=409, detail="User account could not be created")
-    try:
-        await validate_password_breach(user_data["password"])
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    user_data["email"] = normalized_email
-    user_data["role"] = user_data["role"].value
-    user_data['password_hash'] = get_password_hash(user_data.pop('password'))
-
-    db_user = Users(**user_data)
-    db.add(db_user)
-    await db.flush()
-    await audit.activity(db, request, db_user, 'account.created', actor=current_user)
-    await commit_account(db, audit)
-    await db.refresh(db_user)
-    return db_user
-
 @router.put("/users/{user_id}", response_model=UsersRead)
 async def update_user(
     request: Request,
@@ -209,39 +174,26 @@ async def update_user(
         raise HTTPException(status_code=404, detail="User not found")
 
     update_data = user_update.model_dump(exclude_unset=True)
-    previous_email, previous_role = db_user.email, db_user.role
+    if 'password' in update_data or ('email' in update_data and _normalized_email(str(update_data['email'])) != _normalized_email(db_user.email)):
+        raise HTTPException(422, detail={'code': 'account_owner_verification_required'})
+    update_data.pop('email', None)
+    previous_role = db_user.role
     if db_user.id == current_user.id and "role" in update_data:
         raise HTTPException(
             status_code=400,
             detail="Administrators cannot change their own role",
         )
-    if "email" in update_data:
-        update_data["email"] = _normalized_email(str(update_data["email"]))
-        if await _email_exists(db, update_data["email"], exclude_user_id=db_user.id):
-            raise HTTPException(status_code=409, detail="User account could not be updated")
-    if "password" in update_data:
-        try:
-            await validate_password_breach(update_data["password"])
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        update_data["password_hash"] = get_password_hash(update_data.pop("password"))
     if "role" in update_data:
         update_data["role"] = update_data["role"].value
     for field, value in update_data.items():
         setattr(db_user, field, value)
 
-    reason = ('password_changed' if 'password_hash' in update_data else
-              'identity_changed' if db_user.email != previous_email else
-              'role_changed' if db_user.role != previous_role else None)
-    if reason:
-        await revoke_sessions(db, db_user, request, audit, reason, actor=current_user)
     if db_user.role != previous_role:
+        await revoke_sessions(db, db_user, request, audit, 'role_changed', actor=current_user)
         await audit.activity(db, request, db_user, 'account.role_changed', actor=current_user,
                              metadata={'previous_role': previous_role, 'role': db_user.role})
-    if 'password_hash' in update_data:
-        await audit.activity(db, request, db_user, 'account.password_changed', actor=current_user)
     if update_data:
-        fields = sorted('password' if k == 'password_hash' else k for k in update_data)
+        fields = sorted(update_data)
         await audit.activity(db, request, db_user, 'account.updated', actor=current_user, metadata={'changed_fields': fields})
     await commit_account(db, audit)
     await db.refresh(db_user)
