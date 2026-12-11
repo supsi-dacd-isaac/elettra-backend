@@ -20,6 +20,14 @@ authority currently uses the server-controlled admin role and legacy assigned
 agency, independently of self-service company selection. Supervisors use the
 global read-only supervision surface.
 
+## Planned company removal
+
+The [workspace removal documentation](workspace-removal.md) records the agreed
+follow-up. Any owned empty workspace will be eligible, including the first
+company, while at least one company remains. The current API table above
+describes the implemented endpoints. Database protections, the removal API and
+account/session compatibility are separate implementation steps.
+
 ## Operational resources
 
 Migration 021 adds an immutable workspace stamp for newly created fleet, depot,

@@ -66,9 +66,11 @@ choice. An already-active email cannot use public registration to add a workspac
 that belongs to authenticated Settings. The [verification API contract](email-verification-contract.md#target-public-api)
 retains its generic receipts and anti-enumeration behavior.
 
-Workspace removal, sharing, invitations to another person's workspace, copying
-configuration and multiple workspaces for the same account/company pair are
-outside this iteration. Administrative account invitations described below do
+The agreed [workspace removal follow-up](workspace-removal.md) allows removal
+of any empty workspace, including the registration company, while preserving
+at least one owned company. Its implementation is tracked separately below.
+Sharing, invitations to another person's workspace, copying configuration and
+multiple workspaces for the same account/company pair are outside this iteration. Administrative account invitations described below do
 not invite anyone into an existing personal workspace.
 
 ## Request authorization and switching
@@ -231,8 +233,10 @@ Migration 023 replaces the original cascading `users.company_id` foreign key
 with `users_initial_agency_fkey` using `ON DELETE RESTRICT`. The stored
 affiliation preserves historical identity, existing administrator scope and
 credential bindings. Historical snapshots keep their own agency evidence.
-The settings screen supports adding a company. Deleting a workspace is outside
-the scope of this release.
+The current company screen supports adding a company. The
+[removal follow-up](workspace-removal.md) defines how a removable account
+reference, credential compatibility and historical data protection must be
+implemented before company removal becomes available.
 
 After several workspaces contain data, an old user-only backend may mix their
 private contents. Rollback therefore requires a compatible workspace-aware implementation
