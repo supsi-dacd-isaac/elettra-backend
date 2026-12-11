@@ -46,6 +46,8 @@ class Settings(BaseSettings):
     app_version: str = Field(..., validation_alias=AliasPath("app", "version"))
     debug: bool = Field(..., validation_alias=AliasPath("app", "debug"))
 
+    personal_workspaces_enabled: bool = False
+
     # ---- database ----
     database_url: str = Field(..., validation_alias=AliasPath("database", "url"))
     database_echo: bool = Field(..., validation_alias=AliasPath("database", "echo"))

@@ -24,6 +24,7 @@ from app.models import (
     Users, GtfsAgencies, GtfsRoutes, GtfsTrips, GtfsStops, GtfsStopsTimes
 )
 from app.core.auth import get_current_user, require_admin, get_password_hash
+from app.core.workspaces import administrative_agency
 from app.core.rate_limit import SlidingWindowRateLimiter
 from app.services.security_audit import get_security_audit
 from app.services.auth_sessions import revoke_sessions
@@ -124,7 +125,7 @@ async def read_users(
 ):
     result = await db.execute(
         select(Users)
-        .where(Users.company_id == current_user.company_id, Users.role != "supervisor")
+        .where(Users.company_id == administrative_agency(current_user), Users.role != "supervisor")
         .order_by(Users.email.asc(), Users.id.asc())
         .offset(skip)
         .limit(limit)
@@ -141,7 +142,7 @@ async def read_user(
     result = await db.execute(
         select(Users).where(
             Users.id == user_id,
-            Users.company_id == current_user.company_id,
+            Users.company_id == administrative_agency(current_user),
             Users.role != "supervisor",
         )
     )
@@ -158,7 +159,7 @@ async def create_user(
     current_user: Users = Depends(require_admin),
     audit=Depends(get_security_audit),
 ):
-    if user.company_id != current_user.company_id:
+    if user.company_id != administrative_agency(current_user):
         raise HTTPException(
             status_code=403,
             detail="Administrators can only create users in their own agency",
@@ -197,7 +198,7 @@ async def update_user(
     result = await db.execute(
         select(Users).where(
             Users.id == user_id,
-            Users.company_id == current_user.company_id,
+            Users.company_id == administrative_agency(current_user),
             Users.role != "supervisor",
         )
         .with_for_update()

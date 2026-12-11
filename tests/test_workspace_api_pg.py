@@ -1,0 +1,55 @@
+import asyncio
+
+import pytest
+import pytest_asyncio
+
+from app.core.config import get_cached_settings
+from test_auth_sessions_pg import headers, lifecycle, login
+from test_supervision_schema_pg import database, seed_owner, ROOT, RUNTIME
+
+BASE = '/api/v1/workspaces'
+
+
+@pytest_asyncio.fixture
+async def active(lifecycle, monkeypatch):
+    x = lifecycle
+    for name in ('017_password_recovery','018_email_verification','019_personal_workspaces','020_workspace_backfill_decisions'):
+        await x.c.execute((ROOT/'db/migrations'/f'{name}.sql').read_text())
+    await x.c.execute(f'GRANT elettra_workspace_api TO {RUNTIME}')
+    x.initial = await x.c.fetchval('INSERT INTO public.personal_workspaces(owner_user_id,agency_id) VALUES($1,$2) RETURNING id', x.user,x.agency)
+    x.other_agency, x.other_user = await seed_owner(x.c)
+    x.foreign = await x.c.fetchval('INSERT INTO public.personal_workspaces(owner_user_id,agency_id) VALUES($1,$2) RETURNING id',x.other_user,x.other_agency)
+    monkeypatch.setattr(get_cached_settings(), 'personal_workspaces_enabled', True)
+    x.auth = headers(await login(x))
+    return x
+
+
+@pytest.mark.asyncio
+async def test_settings_concurrency_explicit_tabs_and_foreign_workspaces(active):
+    x = active
+    async def add():
+        return await x.client.post(BASE,headers=x.auth,json={'agency_id':str(x.other_agency)})
+    responses = await asyncio.gather(add(), add())
+    assert [r.status_code for r in responses] == [200,200]
+    second = responses[0].json()['id']
+    assert second == responses[1].json()['id'] and second != str(x.foreign)
+    assert (await x.client.put(f'{BASE}/preference/{second}',headers=x.auth)).status_code == 204
+    records = (await x.client.get(BASE,headers=x.auth)).json()
+    assert len(records['workspaces']) == 2 and records['default_workspace_id'] == second
+    for ws in [str(x.initial),second]:
+        assert (await x.client.get(BASE+'/current',headers={**x.auth,'X-Workspace-ID':ws})).json()['id'] == ws
+    assert (await x.client.get(BASE+'/current',headers=x.auth)).status_code == 422
+    assert (await x.client.get(BASE+'/current',headers={**x.auth,'X-Workspace-ID':str(x.foreign)})).status_code == 404
+    assert (await x.client.put(f'{BASE}/preference/{x.foreign}',headers=x.auth)).status_code == 404
+    assert await x.c.fetchval('SELECT company_id FROM public.users WHERE id=$1',x.user) == x.agency
+
+
+@pytest.mark.asyncio
+async def test_admin_scope_stays_with_assigned_company(active):
+    x = active
+    await x.c.execute("UPDATE public.users SET role='admin' WHERE id=$1", x.user)
+    auth = headers(await login(x))
+    second = (await x.client.post(BASE,headers=auth,json={'agency_id':str(x.other_agency)})).json()['id']
+    response = await x.client.get('/api/v1/agency/users/',headers={**auth,'X-Workspace-ID':second})
+    assert response.status_code == 200
+    assert {r['id'] for r in response.json()} == {str(x.user)}

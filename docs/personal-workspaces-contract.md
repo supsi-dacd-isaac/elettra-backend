@@ -291,7 +291,7 @@ databases; they do not authorize applying them to the running application.
 | 5, completed | Backend | Read-only, repeatable migration preflight with evidence classification and private diagnostics |
 | 6, completed | Backend | Workspace schema, links, constraints/indexes and tested expansion compatibility |
 | 7, completed | Backend | Initial workspace population, accepted resource mappings and explicit legacy exceptions |
-| 8 | Backend | Owned workspace APIs, request context and controlled administrative scope |
+| 8, completed | Backend | Owned workspace APIs, request context and controlled administrative scope |
 | 9 | Backend | Private operational data and auxiliary-trip isolation, preserving common catalogues |
 | 10 | Backend | Simulations/results/background jobs, audit and supervisor context |
 | 11 | Frontend | Company selector, cache/draft/request lifecycle and independent tab contexts |
