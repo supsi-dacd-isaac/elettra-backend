@@ -179,7 +179,9 @@ The [personal workspace and account contract](docs/personal-workspaces-contract.
 revises that target: one account can work with several companies through separate
 private workspaces. It defines request/ownership boundaries, conservative legacy
 data handling and the current 20-step plan. Step 4 updates documentation only;
-workspace storage, APIs and frontend are not implemented yet.
+workspace APIs and frontend are not implemented yet. The
+[step 5 preflight](docs/workspace-preflight.md) adds an explicit, read-only
+metadata assessment with aggregate diagnostics and optional private reports.
 
 The [supervision and activity audit contract](docs/supervision-contract.md)
 defines the planned global read-only supervisor, session lifecycle, event

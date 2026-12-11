@@ -7,7 +7,8 @@ single-agency account assumption and the implementation sequence in the original
 the existing verification foundations; their storage and mail code still require
 the workspace adaptations described below. No workspace schema, preflight
 command, API, frontend, migration execution or feature activation is implemented
-by this step.
+by step 4. The [step 5 preflight](workspace-preflight.md) is now implemented
+separately; its complete report is not permission to migrate or expose data.
 
 ## Account, company and personal workspace
 
@@ -285,7 +286,7 @@ databases; they do not authorize applying them to the running application.
 | 2, completed | Backend | Optional migration 018, ORM, restricted grants and catalogue probes |
 | 3, completed | Backend | Verification mail settings, encryption, templates, worker and maintenance |
 | 4 | Backend | This revised workspace/account/legacy-data contract and documentation alignment |
-| 5 | Backend | Read-only, repeatable migration preflight with evidence classification and private diagnostics |
+| 5, completed | Backend | Read-only, repeatable migration preflight with evidence classification and private diagnostics |
 | 6 | Backend | Workspace schema, links, constraints/indexes and tested expansion compatibility |
 | 7 | Backend | Initial workspace population, accepted resource mappings and explicit legacy exceptions |
 | 8 | Backend | Owned workspace APIs, request context and controlled administrative scope |

@@ -75,3 +75,4 @@ ops/**
 !db/migrations/018_email_verification.sql
 
 !scripts/email_verification_worker.py
+!scripts/workspace_preflight.py
