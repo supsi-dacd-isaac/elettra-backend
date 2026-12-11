@@ -45,6 +45,12 @@ def event_metadata(action, metadata, *, allowed_endpoints=()):
     """Revalidate old/operator events too; unknown metadata never escapes."""
     metadata = metadata if isinstance(metadata, dict) else {}
     result = {}
+    workspace = metadata.get('workspace_id')
+    if action.startswith(('work.', 'simulation.')) and isinstance(workspace, str):
+        try:
+            result['workspace_id'] = str(UUID(workspace))
+        except ValueError:
+            pass
     if action == 'account.password_changed' and metadata.get('method') == 'password_recovery':
         result['method']='password_recovery'
     if action in {'account.updated', 'work.created', 'work.updated'}:

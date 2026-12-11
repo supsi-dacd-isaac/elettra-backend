@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import select
 
+from app.core.workspaces import maintenance_workspaces
 from app.models import OptimizationRuns, PredictionRuns
 
 
@@ -20,6 +21,16 @@ async def reconcile_interrupted_simulation_jobs(db) -> tuple[int, int]:
     supervisor and must not remain indefinitely nonterminal.
     """
 
+    from app.database import AsyncSessionLocal
+    predictions = optimizations = 0
+    async for scoped in maintenance_workspaces(db, AsyncSessionLocal):
+        counts = await _reconcile(scoped)
+        predictions += counts[0]
+        optimizations += counts[1]
+    return predictions, optimizations
+
+
+async def _reconcile(db):
     now = datetime.now(timezone.utc)
     db.info['simulation_failure_reason'] = 'api_restart'
     predictions = list(

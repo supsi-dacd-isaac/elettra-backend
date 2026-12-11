@@ -293,7 +293,7 @@ databases; they do not authorize applying them to the running application.
 | 7, completed | Backend | Initial workspace population, accepted resource mappings and explicit legacy exceptions |
 | 8, completed | Backend | Owned workspace APIs, request context and controlled administrative scope |
 | 9, completed | Backend | Private operational data and auxiliary-trip isolation, preserving common catalogues |
-| 10 | Backend | Simulations/results/background jobs, audit and supervisor context |
+| 10, completed | Backend | Simulations/results/background jobs, audit and supervisor context |
 | 11 | Frontend | Company selector, cache/draft/request lifecycle and independent tab contexts |
 | 12 | Frontend | Settings company list and personal workspace addition |
 | 13 | Backend | Verification/recovery binding, worker, schema/grant and compatibility adaptations |

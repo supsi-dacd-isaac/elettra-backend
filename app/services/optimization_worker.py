@@ -8,6 +8,8 @@ import sys
 from datetime import datetime, timezone
 from uuid import UUID
 
+from app.core.workspaces import bind_job_workspace
+
 
 async def execute(run_id: UUID) -> None:
     logging.basicConfig(level=logging.INFO,
@@ -24,6 +26,7 @@ async def execute(run_id: UUID) -> None:
     logging.getLogger(__name__).info('Starting worker with %d solver threads', execution['threads'])
     try:
         async with AsyncSessionLocal() as db:
+            await bind_job_workspace(db, 'optimization', [run_id])
             run = await db.get(OptimizationRuns, run_id, with_for_update=True, populate_existing=True)
             if run is None:
                 raise ValueError("Worker requires a pending optimization")

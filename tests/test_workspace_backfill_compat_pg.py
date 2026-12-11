@@ -40,7 +40,8 @@ async def test_single_company_client_and_session_survive_population(lifecycle):
     legacy_response = await x.client.get(bus_path, headers=credential)
     assert legacy_response.status_code == 200
     recovery_gen = await x.c.fetchval('SELECT password_recovery_generation FROM public.users WHERE id=$1', x.user)
-    for migration in ('018_email_verification.sql','019_personal_workspaces.sql','020_workspace_backfill_decisions.sql'):
+    for migration in ('018_email_verification.sql','019_personal_workspaces.sql','020_workspace_backfill_decisions.sql',
+                      '021_workspace_operations.sql','022_workspace_simulations.sql'):
         await x.c.execute((root / 'db/migrations' / migration).read_text())
 
     async def apply():

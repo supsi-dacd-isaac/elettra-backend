@@ -10,6 +10,8 @@ from functools import lru_cache
 from pathlib import Path
 from uuid import UUID
 
+from app.core.workspaces import bind_job_workspace
+
 from app.core.config import get_cached_settings
 
 logger = logging.getLogger(__name__)
@@ -44,6 +46,7 @@ async def worker_timeout_seconds(run_id: UUID) -> float:
 
     configured = float(get_cached_settings().simulation_timeout_minutes * 60)
     async with AsyncSessionLocal() as db:
+        await bind_job_workspace(db, 'optimization', [run_id])
         run = await db.get(OptimizationRuns, run_id)
         requested = float(
             (run.input_params or {}).get("optimization_time_budget_seconds", configured)
@@ -67,6 +70,7 @@ async def mark_worker_failed(run_id: UUID, message: str) -> None:
     from app.models import OptimizationRuns
 
     async with AsyncSessionLocal() as db:
+        await bind_job_workspace(db, 'optimization', [run_id])
         db.info['simulation_failure_reason'] = 'worker_failed'
         run = await db.get(OptimizationRuns, run_id, with_for_update=True, populate_existing=True)
         if run is not None and run.status not in {"completed", "failed"}:

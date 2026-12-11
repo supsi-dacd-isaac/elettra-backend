@@ -10,7 +10,7 @@ from app.core.supervision_definitions import STORED_ROLES
 from app.schemas.pagination import ALLOWED_PAGE_SIZES, DEFAULT_PAGE_SIZE, PaginatedResponse
 
 
-ContextSource = Literal['recorded', 'preserved_before_global_scope', 'derived_current', 'unknown']
+ContextSource = Literal['workspace', 'recorded', 'preserved_before_global_scope', 'derived_current', 'unknown']
 RunKind = Literal['prediction', 'optimization']
 ResourceKind = Literal['bus-models', 'buses', 'depots', 'shifts', 'auxiliary-trips', 'gtfs-routes']
 WorkKind = RunKind | ResourceKind | Literal['analysis']
@@ -266,6 +266,7 @@ class EventDetail(EventSummary):
 
 
 class WorkSummary(AgencyContext):
+    workspace_id: UUID | None = None
     agency_provenance: AgencyProvenance | None = None
     id: UUID
     kind: WorkKind

@@ -2,13 +2,14 @@
 
 from functools import lru_cache
 
-from sqlalchemy import String, Text, Uuid, and_, case, cast, exists, false, func, literal, null, or_, select, true, union_all
+from sqlalchemy import String, Text, Uuid, and_, case, cast, exists, false, func, literal, literal_column, null, or_, select, true, union_all
 from sqlalchemy.dialects.postgresql import JSONB
 
+from app.core.workspaces import workspace_mode
 from app.models import (
     Buses, BusesModels, Depots, ElevationProfileJobs, GtfsAgencies, GtfsRoutes,
     GtfsTrips, OptimizationRuns, PredictionRuns, Shifts, ShiftsStructures,
-    SupervisionAgencyProvenance, TripPredictions, Users, YearlyAnalysis,
+    PersonalWorkspaces, WorkspaceResourceLinks, SupervisionAgencyProvenance, TripPredictions, Users, YearlyAnalysis,
 )
 
 
@@ -44,11 +45,29 @@ def _optimization_links(kind):
     return union_all(*queries).cte('optimization_' + kind + '_links')
 
 
-@lru_cache(maxsize=None)
 def work_context(kind, *, include_provenance=True):
+    return _work_context(kind, include_provenance, workspace_mode())
+
+
+@lru_cache(maxsize=None)
+def _work_context(kind, include_provenance, with_workspaces):
     """One row per resource, with conservative consistent-evidence attribution."""
     model = WORK_MODELS[kind]
     uid_null = cast(null(), Uuid)
+    assignment = None
+    if with_workspaces and kind != 'gtfs-routes':
+        resource_kind = {'bus-models':'model', 'buses':'bus', 'depots':'depot', 'shifts':'shift',
+                         'auxiliary-trips':'auxiliary_trip'}.get(kind, kind)
+        stamp = literal_column(f'public.{model.__tablename__}.personal_workspace_id', type_=Uuid)
+        link = WorkspaceResourceLinks
+        workspace = PersonalWorkspaces
+        assignment = (select(model.id.label('resource'), workspace.id.label('workspace'),
+                             workspace.owner_user_id.label('owner'), workspace.agency_id.label('agency'),
+                             GtfsAgencies.agency_name.label('name')).select_from(model)
+                      .outerjoin(link, and_(link.resource_kind == resource_kind, link.resource_id == model.id))
+                      .join(workspace, workspace.id == func.coalesce(stamp, link.workspace_id))
+                      .join(GtfsAgencies, GtfsAgencies.id == workspace.agency_id)
+                      .cte('assigned_' + kind.replace('-', '_')))
     owners, agencies = [], []
     invalid = false()
     if hasattr(model, 'user_id'):
@@ -114,6 +133,9 @@ def work_context(kind, *, include_provenance=True):
         agencies.append(select(GtfsTrips.id, GtfsRoutes.agency_id).join(GtfsRoutes, GtfsRoutes.id == GtfsTrips.route_id))
     if kind == 'gtfs-routes':
         agencies.append(select(GtfsRoutes.id, GtfsRoutes.agency_id.label('value')))
+    if assignment is not None:
+        owners.append(select(assignment.c.resource, assignment.c.owner))
+        agencies.append(select(assignment.c.resource, assignment.c.agency))
     if not owners:
         owners.append(select(model.id.label('id'), uid_null.label('value')).where(false()))
     def normalized(query):
@@ -124,7 +146,11 @@ def work_context(kind, *, include_provenance=True):
     owner_stats = select(evidence.c.id, func.count(func.distinct(evidence.c.value)).label('n'),
                          cast(func.min(cast(evidence.c.value, Text)), Uuid).label('owner'))
     owner_stats = owner_stats.group_by(evidence.c.id).cte(kind.replace('-', '_') + '_owner_stats')
-    agencies.append(select(evidence.c.id, Users.company_id.label('value')).join(Users, Users.id == evidence.c.value))
+    affiliation = select(evidence.c.id, Users.company_id.label('value')).join(Users, Users.id == evidence.c.value)
+    if assignment is not None:
+        affiliation = affiliation.outerjoin(assignment, assignment.c.resource == evidence.c.id).where(
+            assignment.c.resource.is_(None))
+    agencies.append(affiliation)
     agency_evidence = union_all(*(normalized(query) for query in agencies)).cte(kind.replace('-', '_') + '_agencies')
     agency_stats = select(agency_evidence.c.id, func.count(func.distinct(agency_evidence.c.value)).label('n'),
                           cast(func.min(cast(agency_evidence.c.value, Text)), Uuid).label('agency'))
@@ -145,6 +171,11 @@ def work_context(kind, *, include_provenance=True):
         id_choices.append((preserved, provenance.c.agency_id))
         name_choices.append((preserved, provenance.c.agency_name))
         source_choices.append((preserved, 'preserved_before_global_scope'))
+    if assignment is not None:
+        assigned = assignment.c.workspace.is_not(None)
+        id_choices.append((assigned, assignment.c.agency))
+        name_choices.append((assigned, assignment.c.name))
+        source_choices.append((assigned, 'workspace'))
     agency_id = case(*id_choices, (consistent, agency_stats.c.agency), else_=uid_null)
     agency_name = case(*name_choices, (consistent, GtfsAgencies.agency_name), else_=None)
     source = case(*source_choices, (consistent, 'derived_current'), else_='unknown')
@@ -155,7 +186,8 @@ def work_context(kind, *, include_provenance=True):
     provenance_owner_mismatch = and_(preserved, ~owner_conflict, ~invalid, owner_stats.c.owner.is_not(None),
                                     owner_stats.c.owner != provenance.c.owner_user_id) if include_provenance else false()
     name = getattr(model, 'name', getattr(model, 'trip_short_name', getattr(model, 'route_short_name', literal(None))))
-    query = select(model.id, literal(kind).label('kind'), name.label('name'),
+    workspace_id = assignment.c.workspace if assignment is not None else uid_null
+    query = select(model.id, workspace_id.label('workspace_id'), literal(kind).label('kind'), name.label('name'),
                    case((and_(~owner_conflict, ~invalid), owner_stats.c.owner), else_=uid_null).label('owner_user_id'),
                    agency_id.label('agency_id'), agency_name.label('agency_name'), source.label('agency_context_source'),
                    provenance_data.label('agency_provenance'), provenance_owner_mismatch.label('provenance_owner_mismatch'),
@@ -173,6 +205,8 @@ def work_context(kind, *, include_provenance=True):
                     if kind == 'analysis' else false()).label('result_available'))
     query = query.select_from(model).outerjoin(owner_stats, owner_stats.c.id == model.id)
     query = query.outerjoin(agency_stats, agency_stats.c.id == model.id).outerjoin(GtfsAgencies, GtfsAgencies.id == agency_stats.c.agency)
+    if assignment is not None:
+        query = query.outerjoin(assignment, assignment.c.resource == model.id)
     if include_provenance:
         query = query.outerjoin(provenance, and_(provenance.c.resource_kind == kind, provenance.c.resource_id == model.id))
     if kind == 'auxiliary-trips':

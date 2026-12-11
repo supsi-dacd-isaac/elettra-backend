@@ -91,6 +91,10 @@ def _agency(session, owner):
     actor = session.info.get('work_actor')
     if actor and owner == actor.user_id:
         return actor.agency_id, actor.agency_name
+    workspace = session.info.get('personal_workspace')
+    if workspace and owner == workspace.owner_id:
+        name = session.scalar(select(GtfsAgencies.agency_name).where(GtfsAgencies.id == workspace.agency_id))
+        return workspace.agency_id, name[:500] if name else None
     row = session.execute(select(Users.company_id, GtfsAgencies.agency_name).join(
         GtfsAgencies, GtfsAgencies.id == Users.company_id).where(Users.id == owner)).first()
     return (row[0], row[1][:500]) if row else (None, None)
@@ -308,7 +312,10 @@ def publish_work(session):
         rows = list(session.info.get('work_events', {}).values())
         if not rows:
             return
+        workspace = session.info.get('personal_workspace')
         for row in rows:
+            if workspace:
+                row['metadata']['workspace_id'] = str(workspace.id)
             session.execute(insert(AuditEvents.__table__).values(**row).on_conflict_do_nothing(
                 index_elements=['deduplication_key']))
     except SQLAlchemyError:

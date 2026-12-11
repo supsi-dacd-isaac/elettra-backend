@@ -13,7 +13,7 @@ BASE = '/api/v1/workspaces'
 @pytest_asyncio.fixture
 async def active(lifecycle, monkeypatch):
     x = lifecycle
-    for name in ('017_password_recovery','018_email_verification','019_personal_workspaces','020_workspace_backfill_decisions','021_workspace_operations'):
+    for name in ('017_password_recovery','018_email_verification','019_personal_workspaces','020_workspace_backfill_decisions','021_workspace_operations','022_workspace_simulations'):
         await x.c.execute((ROOT/'db/migrations'/f'{name}.sql').read_text())
     await x.c.execute(f'GRANT elettra_workspace_api TO {RUNTIME}')
     x.initial = await x.c.fetchval('INSERT INTO public.personal_workspaces(owner_user_id,agency_id) VALUES($1,$2) RETURNING id', x.user,x.agency)
@@ -119,3 +119,29 @@ async def test_private_auxiliary_trip_and_depot_cannot_cross_company_tabs(active
         await bind_workspace(db,WorkspaceContext(UUID(second),x.user,x.other_agency))
         for table in ('depots','gtfs_stops','gtfs_trips','gtfs_stops_times','elevation_profile_jobs'):
             assert await db.scalar(text('SELECT count(*) FROM public.'+table)) == 0
+
+
+@pytest.mark.asyncio
+async def test_workspace_readiness_and_unscoped_readonly_inventory(active):
+    from sqlalchemy import text
+    from app.core.workspaces import validate_workspace_policies
+    from app.services.workspace_preflight import SOURCE_TABLES, collect, PreflightIncomplete
+    x = active
+    tables = ', '.join('public.' + name for name in SOURCE_TABLES)
+    await x.c.execute(f'GRANT SELECT ON {tables} TO {RUNTIME}')
+    async with x.db.sessions() as db:
+        await validate_workspace_policies(db)
+        await db.rollback()
+        await db.execute(text('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY'))
+        connection = (await (await db.connection()).get_raw_connection()).driver_connection
+        await collect(connection)
+        await connection.fetchval("SELECT set_config('elettra.workspace_id',$1,true)", str(x.initial))
+        with pytest.raises(PreflightIncomplete):
+            await collect(connection)
+    async with x.db.admin_sessions() as db:
+        with pytest.raises(RuntimeError, match='row policies'):
+            await validate_workspace_policies(db)
+    await x.c.execute('ALTER POLICY ws_unscoped ON public.optimization_runs USING (true)')
+    async with x.db.sessions() as db:
+        with pytest.raises(RuntimeError, match='row policies'):
+            await validate_workspace_policies(db)

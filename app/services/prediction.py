@@ -17,6 +17,8 @@ import pandas as pd
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.workspaces import bind_job_workspace
+
 from app.database import AsyncSessionLocal
 from app.core.config import get_cached_settings
 from app.models import (
@@ -1122,6 +1124,7 @@ async def run_yearly_prediction_background(jobs: list[tuple[UUID, int]], quantil
 async def mark_prediction_jobs_failed(jobs, message: str) -> None:
     """Close every still-live row after supervisor timeout/cancellation."""
     async with AsyncSessionLocal() as db:
+        await bind_job_workspace(db, 'prediction', [run_id for run_id, _ in jobs])
         for run_id, _packs in jobs:
             run = await db.get(PredictionRuns, run_id, with_for_update=True, populate_existing=True)
             if run is not None and run.status in {"pending", "running"}:
@@ -1136,6 +1139,7 @@ async def _run_prediction_batch_background(jobs, quantiles, runner, *, label: st
         async with prediction_slots():
             async with asyncio.timeout(prediction_timeout_seconds()):
                 async with AsyncSessionLocal() as db:
+                    await bind_job_workspace(db, 'prediction', [run_id for run_id, _ in jobs])
                     await runner(db, jobs, quantiles)
     except TimeoutError:
         message = (

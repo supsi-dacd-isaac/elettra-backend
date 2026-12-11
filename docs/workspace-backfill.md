@@ -61,6 +61,8 @@ python -m scripts.workspace_backfill
 python -m scripts.workspace_backfill --apply
 ```
 
+Complete this checkpoint before the first workspace-scoped business write. Once a resource has its own workspace stamp, the legacy mapper reports `legacy_checkpoint_after_workspace_writes` and preserves its existing mappings.
+
 The first command previews aggregate counts in a repeatable-read, read-only
 transaction. The second commits batches of up to 50 owners by default. Preserved
 exceptions and skipped accounts form one additional group. A whole owner's

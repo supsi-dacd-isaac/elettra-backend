@@ -7,6 +7,7 @@ from sqlalchemy import event, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import get_cached_settings
+from app.core.workspace_definitions import RESOURCE_TARGETS
 from app.models import PersonalWorkspaces
 
 
@@ -49,8 +50,11 @@ def administrative_agency(account):
 
 # PostgreSQL enforces the same boundary for ORM queries, raw SQL, joins and pagination.
 # SET LOCAL expires at transaction end. SQLAlchemy's hook reapplies it after a commit.
-OPERATION_TABLES = ('buses_models','buses','depots','shifts','gtfs_trips','gtfs_stops',
-                    'gtfs_stops_times','shifts_structures','elevation_profile_jobs')
+SCOPED_TABLES = (
+    'buses_models', 'buses', 'depots', 'shifts', 'gtfs_trips', 'gtfs_stops', 'gtfs_stops_times',
+    'shifts_structures', 'elevation_profile_jobs', 'elevation_profile_cleanup_jobs', 'prediction_runs',
+    'optimization_runs', 'yearly_analysis', 'yearly_analysis_weather_revisions', 'trip_predictions',
+)
 SCOPED_PREFIXES = ('/api/v1/user/', '/api/v1/gtfs/', '/api/v1/simulation/',
                    '/api/v1/yearly-analysis', '/api/v1/economic/', '/api/v1/environmental/')
 
@@ -65,7 +69,7 @@ def apply_context(connection, context, catalog_admin):
           WHERE w.id=:ws AND w.owner_user_id=:owner AND w.agency_id=:agency)
           AND NOT EXISTS (SELECT FROM unnest(CAST(:tables AS text[])) AS n
             WHERE NOT coalesce(pg_catalog.row_security_active(to_regclass('public.'||n)),false))
-    """), dict(ws=context.id, owner=context.owner_id, agency=context.agency_id, tables=list(OPERATION_TABLES)))
+    """), dict(ws=context.id, owner=context.owner_id, agency=context.agency_id, tables=list(SCOPED_TABLES)))
     if not verified:
         raise HTTPException(503, 'Workspace isolation unavailable')
     connection.execute(text("""
@@ -88,6 +92,42 @@ async def bind_workspace(db, context, *, catalog_admin=False):
     connection = await db.connection()
     await connection.run_sync(apply_context, context, catalog_admin)
     db.info.update(personal_workspace=context, workspace_catalog_admin=catalog_admin)
+
+
+async def bind_job_workspace(db, kind, identifiers):
+    """Resolve only immutable job identities on a fresh worker session before loading inputs."""
+    if not workspace_mode():
+        return
+    if kind not in {'prediction', 'optimization', 'analysis', 'revision'}:
+        raise ValueError('Unsupported workspace job')
+    ids = set(identifiers)
+    table = RESOURCE_TARGETS[kind]
+    owner_check = 'AND job.user_id=w.owner_user_id' if kind in {'prediction', 'optimization'} else ''
+    rows = (await db.execute(text(f"""
+        SELECT job.id, w.id AS workspace, w.owner_user_id, w.agency_id
+        FROM public.{table} job
+        LEFT JOIN public.workspace_resource_links l ON l.resource_kind=:kind AND l.resource_id=job.id
+        JOIN public.personal_workspaces w ON w.id=coalesce(job.personal_workspace_id,l.workspace_id)
+        WHERE job.id=ANY(CAST(:ids AS uuid[])) {owner_check}
+    """), {'kind':kind, 'ids':list(ids)})).all()
+    contexts = {WorkspaceContext(r.workspace,r.owner_user_id,r.agency_id) for r in rows}
+    if len(rows) != len(ids) or len(contexts) != 1:
+        raise ValueError('Jobs require a single assigned workspace')
+    await bind_workspace(db, contexts.pop())
+
+
+async def maintenance_workspaces(directory, session_factory):
+    """Run global maintenance with a separate identity map and transaction per workspace."""
+    if not workspace_mode():
+        yield directory
+        return
+    workspaces = (await directory.execute(select(
+        PersonalWorkspaces.id, PersonalWorkspaces.owner_user_id, PersonalWorkspaces.agency_id
+    ).order_by(PersonalWorkspaces.id))).all()
+    for workspace in workspaces:
+        async with session_factory() as db:
+            await bind_workspace(db, WorkspaceContext(*workspace))
+            yield db
 
 
 @dataclass(frozen=True)
@@ -119,14 +159,23 @@ async def validate_workspace_policies(db):
     # An extra permissive policy could expose rows even when the expected policy exists.
     rows = (await db.execute(text("""
         SELECT c.relname, row_security_active(c.oid) AS active,
-               array_agg(p.polname::text ORDER BY p.polname) AS policies
+               array_agg(p.polname::text ORDER BY p.polname) AS policies,
+               bool_and(p.polpermissive AND CASE p.polname
+                   WHEN 'ws_unscoped' THEN p.polcmd='*' AND p.polroles=ARRAY[0::oid]
+                       AND replace(pg_get_expr(p.polqual,p.polrelid),'public.','')='(ws_id() IS NULL)'
+                       AND pg_get_expr(p.polwithcheck,p.polrelid)=pg_get_expr(p.polqual,p.polrelid)
+                   WHEN 'ws_scoped' THEN p.polcmd='*' AND p.polwithcheck IS NOT NULL
+                       AND p.polroles=ARRAY[to_regrole('elettra_workspace_api')::oid]
+                   WHEN 'ws_shared_read' THEN p.polcmd='r'
+                       AND p.polroles=ARRAY[to_regrole('elettra_workspace_api')::oid]
+                   ELSE false END) AS valid
         FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
         LEFT JOIN pg_catalog.pg_policy p ON p.polrelid=c.oid
         WHERE n.nspname='public' AND c.relname=ANY(CAST(:tables AS text[]))
-        GROUP BY c.oid,c.relname"""), {'tables':list(OPERATION_TABLES)})).all()
+        GROUP BY c.oid,c.relname"""), {'tables':list(SCOPED_TABLES)})).all()
     shared = {'buses','gtfs_trips','gtfs_stops','gtfs_stops_times'}
-    if len(rows) != len(OPERATION_TABLES) or any(
-        not r.active or set(r.policies) != ({'ws_scoped','ws_unscoped'} | ({'ws_shared_read'} if r.relname in shared else set()))
+    if len(rows) != len(SCOPED_TABLES) or any(
+        not r.active or not r.valid or set(r.policies) != ({'ws_scoped','ws_unscoped'} | ({'ws_shared_read'} if r.relname in shared else set()))
         for r in rows
     ):
         raise RuntimeError('Workspace row policies or runtime principal are unavailable')

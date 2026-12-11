@@ -349,6 +349,18 @@ async def checkpoint(sessions, *, apply=False, owners_per_batch=50, max_resource
             FROM pg_class c WHERE c.oid=to_regclass('public.workspace_backfill_decisions')""")
         if not private:
             raise BackfillBlocked('private_journal_required')
+        # The single-company mapper is a pre-cutover tool. Once stamped resources
+        # exist, their owners can have multiple agencies and its legacy inference
+        # could assign a conflicting link to a resource with a known workspace.
+        stamped_tables = await connection.fetch("""
+            SELECT rel.relname FROM pg_catalog.pg_attribute col
+            JOIN pg_catalog.pg_class rel ON rel.oid=col.attrelid
+            WHERE rel.relnamespace='public'::regnamespace AND rel.relname=ANY($1::text[])
+              AND col.attname='personal_workspace_id' AND NOT col.attisdropped
+        """, list(RESOURCE_TARGETS.values()))
+        for table in stamped_tables:
+            if await connection.fetchval(f"SELECT EXISTS(SELECT FROM public.{table['relname']} WHERE personal_workspace_id IS NOT NULL)"):
+                raise BackfillBlocked('legacy_checkpoint_after_workspace_writes')
         decisions = await build_plan(session, connection, max_resources, max_rows)
         workspaces, links, journal = await stored_metadata(connection, max_rows)
         historical = await retained_history(connection, decisions, links, journal)

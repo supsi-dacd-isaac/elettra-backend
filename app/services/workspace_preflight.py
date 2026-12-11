@@ -288,8 +288,19 @@ async def _read_inventory(connection, max_resources, max_rows):
     """Internal shared scan. Callers establish a read-only snapshot or lock all sources."""
     if not 1 <= max_resources <= 1_000_000 or not 1 <= max_rows <= 5_000_000:
         raise PreflightIncomplete()
-    # RLS/views/foreign tables could hide or execute data; refuse incomplete views.
-    relations = await connection.fetch("SELECT c.relname,c.relkind::text AS relkind,(c.relrowsecurity AND (row_security_active(c.oid) OR NOT EXISTS         (SELECT FROM pg_policy p WHERE p.polrelid=c.oid AND p.polname='ws_unscoped'))) AS relrowsecurity FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname=ANY($1::text[])", list(SOURCE_TABLES))
+    # A complete legacy inventory requires the unscoped PUBLIC read policy.
+    # Reject unknown RLS even for the schema owner, and never scan a scoped session.
+    if await connection.fetchval("SELECT nullif(current_setting('elettra.workspace_id', true), '') IS NOT NULL"):
+        raise PreflightIncomplete()
+    relations = await connection.fetch("""
+        SELECT c.relname, c.relkind::text AS relkind, c.relrowsecurity AND (
+            NOT EXISTS (SELECT FROM pg_policy p WHERE p.polrelid=c.oid AND p.polname='ws_unscoped'
+                AND p.polpermissive AND p.polcmd='*' AND p.polroles=ARRAY[0::oid]
+                AND replace(pg_get_expr(p.polqual,p.polrelid),'public.','')='(ws_id() IS NULL)')
+            OR EXISTS (SELECT FROM pg_policy p WHERE p.polrelid=c.oid AND NOT p.polpermissive)
+        ) AS relrowsecurity
+        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname='public' AND c.relname=ANY($1::text[])""", list(SOURCE_TABLES))
     if len(relations)!=len(SOURCE_TABLES) or any(r['relkind']!='r' or r['relrowsecurity'] for r in relations):
         raise PreflightIncomplete()
     data = Assessment(max_resources=max_resources, max_links=max_rows)

@@ -15,6 +15,7 @@ from uuid import UUID
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.workspaces import bind_job_workspace, maintenance_workspaces, workspace_mode
 from app.database import AsyncSessionLocal
 from app.models import (
     Depots,
@@ -162,6 +163,8 @@ async def _depot_point_for_analysis(
             f"analysis {analysis.id} owner has multiple candidate depots"
         )
 
+    if workspace_mode():
+        raise AnalysisWeatherResolutionError(f"analysis {analysis.id} workspace has no candidate depot")
     owner = await db.get(Users, owner_id)
     if owner is None:
         raise AnalysisWeatherResolutionError(f"analysis {analysis.id} owner not found")
@@ -738,6 +741,7 @@ async def recalculate_yearly_analysis(
 ) -> bool:
     from app.services.work_audit import bind_system_work
     async with AsyncSessionLocal() as db:
+        await bind_job_workspace(db, 'analysis', [analysis_id])
         operation_id = bind_system_work(db)
         analysis = await db.get(YearlyAnalysis, analysis_id)
         if analysis is None:
@@ -859,12 +863,14 @@ async def recalculate_yearly_analysis(
         for run_id, quantiles, packs in run_arguments:
             groups.setdefault(tuple(quantiles), []).append((run_id, packs))
         async with AsyncSessionLocal() as prediction_db:
+            await bind_job_workspace(prediction_db, 'analysis', [analysis_id])
             statistics_cache, trip_cache = {}, {}
             for quantiles, jobs in groups.items():
                 await predict_consumption_jobs(prediction_db, jobs, list(quantiles),
                     statistics_cache=statistics_cache, trip_cache=trip_cache, yearly_intervals=True)
     except BaseException as exc:
         async with AsyncSessionLocal() as db:
+            await bind_job_workspace(db, 'analysis', [analysis_id])
             revision = await db.get(YearlyAnalysisWeatherRevisions, revision_id)
             if revision is not None:
                 await _fail_unfinished_revision_runs(db, revision)
@@ -874,6 +880,7 @@ async def recalculate_yearly_analysis(
         raise
 
     async with AsyncSessionLocal() as db:
+        await bind_job_workspace(db, 'analysis', [analysis_id])
         analysis = await db.get(YearlyAnalysis, analysis_id)
         revision = await db.get(YearlyAnalysisWeatherRevisions, revision_id)
         bind_system_work(db, operation_id)
@@ -935,30 +942,31 @@ async def recalculate_all_yearly_analyses(
     *, resume: bool, mapping_path: Path | None
 ) -> int:
     mapping = _load_mapping(mapping_path)
-    async with AsyncSessionLocal() as db:
+    async with AsyncSessionLocal() as directory:
         if resume:
-            await _reconcile_interrupted_revisions(db)
-        result = await db.execute(select(YearlyAnalysis).order_by(YearlyAnalysis.created_at))
-        analyses = [
-            analysis
-            for analysis in result.scalars().all()
-            if (analysis.features or {}).get("scenarios")
-        ]
+            async for db in maintenance_workspaces(directory, AsyncSessionLocal):
+                await _reconcile_interrupted_revisions(db)
+        # The dispatcher needs only identifiers. The worker loads its own inputs.
+        query = select(YearlyAnalysis.id).where(
+            YearlyAnalysis.features['scenarios'].is_not(None),
+            YearlyAnalysis.features['scenarios'].astext.notin_(['null', '[]'])
+        ).order_by(YearlyAnalysis.created_at)
+        analyses = (await directory.scalars(query)).all()
     failures: list[dict[str, str]] = []
     changed = 0
     skipped = 0
-    for index, analysis in enumerate(analyses, start=1):
-        print(f"[{index}/{len(analyses)}] recalculating {analysis.id} {analysis.name}")
+    for index, analysis_id in enumerate(analyses, start=1):
+        print(f"[{index}/{len(analyses)}] recalculating {analysis_id}")
         try:
             was_changed = await recalculate_yearly_analysis(
-                analysis.id,
-                explicit_mapping=mapping.get(str(analysis.id)),
+                analysis_id,
+                explicit_mapping=mapping.get(str(analysis_id)),
                 resume=resume,
             )
             changed += int(was_changed)
             skipped += int(not was_changed)
         except Exception as exc:
-            failures.append({"analysis_id": str(analysis.id), "error": str(exc)})
+            failures.append({"analysis_id": str(analysis_id), "error": str(exc)})
             print(f"  FAILED: {exc}")
     print(json.dumps({"changed": changed, "skipped": skipped, "failures": failures}, indent=2))
     return 1 if failures else 0
@@ -967,43 +975,48 @@ async def recalculate_all_yearly_analyses(
 async def rollback_yearly_analyses_for_series(series_id: UUID) -> None:
     """Restore the latest completed yearly-analysis revision for a series."""
 
+    async with AsyncSessionLocal() as directory:
+        async for db in maintenance_workspaces(directory, AsyncSessionLocal):
+            await _rollback_weather_revisions(db, series_id)
+
+
+async def _rollback_weather_revisions(db, series_id):
     from app.services.work_audit import bind_system_work
-    async with AsyncSessionLocal() as db:
-        bind_system_work(db)
-        result = await db.execute(
-            select(YearlyAnalysisWeatherRevisions)
-            .where(
-                and_(
-                    YearlyAnalysisWeatherRevisions.new_temperature_series_id == series_id,
-                    YearlyAnalysisWeatherRevisions.status == "completed",
-                )
+    bind_system_work(db)
+    result = await db.execute(
+        select(YearlyAnalysisWeatherRevisions)
+        .where(
+            and_(
+                YearlyAnalysisWeatherRevisions.new_temperature_series_id == series_id,
+                YearlyAnalysisWeatherRevisions.status == "completed",
             )
-            .order_by(YearlyAnalysisWeatherRevisions.created_at.desc())
         )
-        revisions = list(result.scalars().all())
-        for revision in revisions:
-            analysis = await db.get(YearlyAnalysis, revision.yearly_analysis_id)
-            if analysis is None:
-                continue
-            current_runs = await _completed_runs(db, analysis.id)
-            previous_ids = [UUID(value) for value in revision.previous_prediction_run_ids]
-            previous_result = await db.execute(
-                select(PredictionRuns).where(PredictionRuns.id.in_(previous_ids))
+        .order_by(YearlyAnalysisWeatherRevisions.created_at.desc())
+    )
+    revisions = list(result.scalars().all())
+    for revision in revisions:
+        analysis = await db.get(YearlyAnalysis, revision.yearly_analysis_id)
+        if analysis is None:
+            continue
+        current_runs = await _completed_runs(db, analysis.id)
+        previous_ids = [UUID(value) for value in revision.previous_prediction_run_ids]
+        previous_result = await db.execute(
+            select(PredictionRuns).where(PredictionRuns.id.in_(previous_ids))
+        )
+        previous_runs = list(previous_result.scalars().all())
+        if len(previous_runs) != len(previous_ids):
+            raise ValueError(
+                f"cannot rollback analysis {analysis.id}: previous runs are missing"
             )
-            previous_runs = list(previous_result.scalars().all())
-            if len(previous_runs) != len(previous_ids):
-                raise ValueError(
-                    f"cannot rollback analysis {analysis.id}: previous runs are missing"
-                )
-            for run in current_runs:
-                run.yearly_analysis_id = None
-            for run in previous_runs:
-                run.yearly_analysis_id = analysis.id
-            analysis.features = deepcopy(revision.previous_features)
-            analysis.weather_temperature_series_id = revision.previous_temperature_series_id
-            analysis.weather_cluster_k = revision.previous_cluster_k
-            analysis.weather_cluster_start_time = revision.previous_cluster_start_time
-            analysis.weather_cluster_end_time = revision.previous_cluster_end_time
-            revision.status = "rolled_back"
-            revision.rolled_back_at = datetime.now(timezone.utc)
-        await db.commit()
+        for run in current_runs:
+            run.yearly_analysis_id = None
+        for run in previous_runs:
+            run.yearly_analysis_id = analysis.id
+        analysis.features = deepcopy(revision.previous_features)
+        analysis.weather_temperature_series_id = revision.previous_temperature_series_id
+        analysis.weather_cluster_k = revision.previous_cluster_k
+        analysis.weather_cluster_start_time = revision.previous_cluster_start_time
+        analysis.weather_cluster_end_time = revision.previous_cluster_end_time
+        revision.status = "rolled_back"
+        revision.rolled_back_at = datetime.now(timezone.utc)
+    await db.commit()

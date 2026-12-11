@@ -38,3 +38,37 @@ comes from the administrator's assigned agency. Model and bus names remain
 unique within their workspace. Private child reads and writes follow their
 parent, including trip structure and elevation generation. Installing the SQL
 does not enable application workspace mode.
+
+## Simulations and background work
+
+Migration 022 covers predictions, optimizations, annual analyses, weather
+revisions and the elevation cleanup queue. Submission records the workspace in
+the same transaction as the job. Trip predictions inherit visibility from the
+run and trip. Database checks validate related shifts, models, runs, analyses
+and charging stops, including references in optimization settings. Cleanup
+records keep their original workspace after the auxiliary trip is deleted.
+
+A worker starting a new session resolves its workspace from the accepted job
+ID. A batch requires every ID to resolve to the same workspace. Polling and
+result endpoints use the workspace in the request. For example, an analyst
+can start an optimization for company A, switch to B and continue working.
+The worker finishes under A and the result appears when the analyst selects A
+again. Another analyst who selects A has a separate personal workspace.
+
+Restart recovery and weather revision maintenance process each assigned workspace
+in its own transaction. Historical jobs without an accepted assignment retain
+their stored status for operator review. An explicit recalculation of an
+unassigned analysis reports the missing assignment. Weather resolution uses
+the depots available in the analysis workspace.
+
+New work and simulation audit events include the workspace ID. Global read-only
+supervision exposes the assigned workspace on work records and retains original
+agency snapshots and transition evidence. Historical events retain their original
+metadata. Account logins and agency administration retain their account context.
+
+Use `scripts/test_supervision_schema.sh --workspace-runtime` for API, isolation
+and worker tests and `--workspace-legacy-main` for the pre-workspace application
+against the expanded schema. Both runners use disposable PostgreSQL data.
+Keep the feature disabled until the frontend supplies the workspace header and
+registration initializes the first workspace. Coordinate the application and
+database versions for any rollback after a second workspace receives data.

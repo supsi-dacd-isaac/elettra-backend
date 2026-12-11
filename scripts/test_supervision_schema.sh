@@ -14,9 +14,11 @@ case "${1:-}" in
   '') ;;
   --workspace-preflight) task_tests=(tests/test_workspace_preflight.py tests/test_workspace_preflight_pg.py tests/test_docker_context.py) ;;
   --workspace-legacy-main) task_tests=(tests/test_workspace_backfill_compat_pg.py) ;;
-  --workspace-runtime) task_tests=(tests/test_workspace_api_pg.py) ;;
+  --workspace-runtime) task_tests=(tests/test_workspace_api_pg.py tests/test_workspace_simulations_pg.py
+    tests/test_optimization_process.py tests/test_yearly_prediction_batch.py tests/test_yearly_weather_depots.py
+    tests/test_supervision_privacy.py) ;;
   --workspace-backfill) task_tests=(tests/test_workspace_backfill_pg.py tests/test_workspace_backfill_compat_pg.py) ;;
-  --workspaces) task_tests+=(tests/test_workspace_backfill_pg.py tests/test_workspace_backfill_compat_pg.py tests/test_workspace_storage_pg.py tests/test_workspace_storage_runtime.py tests/test_workspace_preflight.py tests/test_workspace_preflight_pg.py tests/test_email_verification_storage_pg.py tests/test_email_verification_storage_runtime.py tests/test_docker_context.py) ;;
+  --workspaces) task_tests+=(tests/test_workspace_api_pg.py tests/test_workspace_simulations_pg.py tests/test_workspace_backfill_pg.py tests/test_workspace_backfill_compat_pg.py tests/test_workspace_storage_pg.py tests/test_workspace_storage_runtime.py tests/test_workspace_preflight.py tests/test_workspace_preflight_pg.py tests/test_email_verification_storage_pg.py tests/test_email_verification_storage_runtime.py tests/test_docker_context.py) ;;
   --email-verification-mail) task_tests+=(tests/test_email_verification_storage_pg.py tests/test_email_verification_storage_runtime.py tests/test_email_verification_mail.py tests/test_email_verification_mail_pg.py tests/test_password_recovery_mail.py tests/test_password_recovery_mail_pg.py tests/test_password_recovery_smtp.py tests/test_docker_context.py) ;;
   --email-verification) task_tests+=(tests/test_email_verification_storage_pg.py tests/test_email_verification_storage_runtime.py tests/test_password_recovery_storage_pg.py tests/test_password_recovery_storage_runtime.py tests/test_global_supervisor_schema_pg.py tests/test_docker_context.py) ;;
   --agency-options) task_tests=(tests/test_supervision_agency_options_pg.py tests/test_supervisor_authorization.py) ;;
