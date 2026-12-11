@@ -181,6 +181,7 @@ async def test_fresh_init_and_incremental_migration_have_matching_schema(databas
     await c.execute(route_index)
     assert await c.fetchval("SELECT pg_get_indexdef('public.gtfs_trips_route_id_idx'::regclass, 1, true)") == 'route_id'
     await c.execute((ROOT / 'db/migrations/027_workspace_removal.sql').read_text())
+    await c.execute((ROOT / 'db/migrations/028_workspace_removal_api.sql').read_text())
     incremental = await schema_snapshot(c)
     await c.execute('DROP SCHEMA public CASCADE; CREATE SCHEMA public')
     await c.execute(INIT.read_text())
@@ -215,7 +216,7 @@ def test_canonical_dump_regeneration_preserves_migration_blocks(tmp_path):
     source = (ROOT / 'db/elettra_schema.sql').read_text()
     init = INIT.read_text()
     for name in ('012_auth_attempt_counters.sql', '013_supervision_schema.sql', '014_simulation_audit_operation.sql', '015_supervision_history_floors.sql', '016_global_supervisor_storage.sql', '017_password_recovery.sql', '018_email_verification.sql', '019_personal_workspaces.sql', '020_workspace_backfill_decisions.sql', '021_workspace_operations.sql', '022_workspace_simulations.sql', '023_workspace_account_transition.sql', '024_workspace_historical_access.sql', '025_workspace_elevation_outbox.sql',
-                 '026_gtfs_trips_route_index.sql', '027_workspace_removal.sql'):
+                 '026_gtfs_trips_route_index.sql', '027_workspace_removal.sql', '028_workspace_removal_api.sql'):
         sql = (ROOT / 'db/migrations' / name).read_text()
         assert sql in source
         assert sql in init

@@ -204,3 +204,7 @@ async def validate_workspace_storage(session, *, enabled=True, principal='mapper
         raise RuntimeError('Workspace storage is unavailable. Apply '+MIGRATION+' and restricted grants.') from None
     if problems:
         raise RuntimeError('Workspace storage/grants are incomplete: '+', '.join(dict.fromkeys(problems))+'. Apply '+MIGRATION+'.')
+
+    if enabled and principal == 'api':
+        from app.core.workspace_removal_storage import validate_workspace_removal_storage
+        await validate_workspace_removal_storage(session)

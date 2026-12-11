@@ -86,3 +86,6 @@ ops/**
 !db/migrations/025_workspace_elevation_outbox.sql
 !db/migrations/026_gtfs_trips_route_index.sql
 !scripts/workspace_visibility.py
+
+!db/migrations/027_workspace_removal.sql
+!db/migrations/028_workspace_removal_api.sql

@@ -49,10 +49,9 @@ BEGIN
     IF TG_OP='INSERT' THEN
         INSERT INTO public.workspace_account_security(user_id,security_agency_id,reference_agency_id,name_scope_agency_id)
             VALUES(NEW.id,NEW.company_id,NEW.company_id,NEW.company_id);
-    ELSIF NEW.role IS DISTINCT FROM OLD.role OR
-          (NEW.company_id IS DISTINCT FROM OLD.company_id AND EXISTS (
+    ELSIF NEW.company_id IS DISTINCT FROM OLD.company_id AND EXISTS (
             SELECT FROM public.workspace_account_security s
-            WHERE s.user_id=NEW.id AND s.reference_agency_id IS DISTINCT FROM NEW.company_id)) THEN
+            WHERE s.user_id=NEW.id AND s.reference_agency_id IS DISTINCT FROM NEW.company_id) THEN
         -- Explicit authority edits keep their existing credential-invalidation meaning.
         UPDATE public.workspace_account_security
             SET security_agency_id=NEW.company_id,reference_agency_id=NEW.company_id

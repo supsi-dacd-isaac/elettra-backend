@@ -11,6 +11,8 @@ workspaces. The default is false. The API database login needs the restricted
 | POST /api/v1/workspaces | Add a catalogue agency using `{"agency_id":"…"}`. Concurrent repeats return the same personal workspace |
 | GET /api/v1/workspaces/current | Resolve the explicit `X-Workspace-ID` header for the authenticated owner |
 | PUT /api/v1/workspaces/preference/{workspace_id} | Remember an owned default for a future view |
+| GET /api/v1/workspaces/removal | Owned workspace IDs, eligibility and blocking reason codes |
+| DELETE /api/v1/workspaces/{workspace_id} | Remove an owned empty workspace and return the refreshed directory, default, replacement and account reference |
 
 The client supplies an explicit header on each scoped request. Tabs can select
 different companies independently. Adding a workspace or saving a preference
@@ -20,13 +22,35 @@ authority currently uses the server-controlled admin role and legacy assigned
 agency, independently of self-service company selection. Supervisors use the
 global read-only supervision surface.
 
-## Planned company removal
+## Company removal
 
-The [workspace removal documentation](workspace-removal.md) records the agreed
-follow-up. Any owned empty workspace will be eligible, including the first
-company, while at least one company remains. The current API table above
-describes the implemented endpoints. Database protections, the removal API and
-account/session compatibility are separate implementation steps.
+Apply migrations 027 and 028 before enabling removal. Migration 028 grants the
+workspace API execution of the removal and eligibility functions. Recovery and
+verification API/worker roles receive execution of the security-snapshot reader.
+The runtime checks function definitions and service privileges at startup.
+
+Any owned empty workspace is eligible, including the first company, while at
+least one company remains. Eligibility is advisory. The DELETE operation checks
+again inside its transaction and includes the account reference, preference,
+workspace deletion and audit event in the same commit.
+
+Eligibility returns a workspaces array. Each entry contains workspace_id,
+removable and reasons. Blocking reasons are last_workspace, has_resources and
+pending_work. DELETE returns the existing workspaces and default_workspace_id
+fields plus replacement_workspace_id and account_company_id.
+
+A blocked removal returns HTTP 409 with code workspace_removal_blocked and a
+reasons array. A conflicting data change returns HTTP 409 with code
+workspace_removal_conflict. Foreign and absent IDs both return HTTP 404.
+Unavailable storage/grants return HTTP 503. A repeated successful removal
+returns the same generic not-found response on the next attempt.
+
+The account security snapshot preserves administrator affiliation and version 1
+credential-binding inputs when the account reference changes automatically.
+Current account responses use the updated reference. Existing session and audit
+agency snapshots retain their recorded values. The frontend action and other-tab
+recovery are delivered in the subsequent steps.
+[Removal rules and verification](workspace-removal.md)
 
 ## Operational resources
 

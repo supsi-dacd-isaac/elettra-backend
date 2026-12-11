@@ -222,3 +222,7 @@ async def validate_password_recovery_storage(session, *, enabled=True, principal
         raise RuntimeError(f'Password recovery storage is unavailable. Apply {MIGRATION} and restricted service grants.') from None
     if problems:
         raise RuntimeError(f'Password recovery storage/grants are incomplete: {", ".join(dict.fromkeys(problems))}. Apply {MIGRATION}.')
+
+    if enabled and principal in {'api', 'worker'}:
+        from app.core.workspace_removal_storage import validate_workspace_removal_storage
+        await validate_workspace_removal_storage(session)

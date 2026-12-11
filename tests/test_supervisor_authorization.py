@@ -48,6 +48,8 @@ class AuthOnlyDatabase:
         pass
 
     async def scalar(self, query):
+        if "to_regclass('public.workspace_account_security')" in str(query):
+            return False
         assert 'gtfs_agencies.agency_name' in str(query)
         return 'Verified agency'
 

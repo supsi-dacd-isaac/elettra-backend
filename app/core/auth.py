@@ -18,6 +18,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.config import get_settings
 from app.database import get_async_session
 from app.models import Users, AuthSessions
+from app.core.account_security import load_account_security
 from app.core.session_validity import validate_session_binding
 from app.services.security_audit import get_security_audit
 from app.core.supervisor_permissions import enforce_supervisor_route, enforce_route_roles
@@ -105,6 +106,7 @@ async def verify_jwt_token(
         if user.company_id is None and not is_global_supervisor(user):
             raise HTTPException(status_code=503, detail='Authentication is temporarily unavailable.')
         session = await validate_session_binding(db, user, payload)
+        await load_account_security(db, user)
         if session is not None:
             request.state.auth_session_id = session.id
             touched = await db.execute(update(AuthSessions).where(

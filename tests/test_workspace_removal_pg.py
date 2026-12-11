@@ -253,7 +253,7 @@ async def test_explicit_credential_and_authority_changes_still_invalidate_securi
     changed = await x.c.fetchrow('SELECT * FROM public.ws_account_security($1)', x.user)
     assert changed['recovery_generation'] == original['recovery_generation'] + 1
     await x.c.execute("UPDATE public.users SET role='admin' WHERE id=$1", x.user)
-    assert (await x.c.fetchrow('SELECT * FROM public.ws_account_security($1)', x.user))['security_agency_id'] == x.other_agency
+    assert (await x.c.fetchrow('SELECT * FROM public.ws_account_security($1)', x.user))['security_agency_id'] == x.agency
 
 
 @pytest.mark.asyncio

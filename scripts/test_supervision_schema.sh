@@ -12,6 +12,11 @@ task_tests=(tests/test_supervision_schema_pg.py tests/test_supervision_schema_ru
 task_legacy_root=""
 case "${1:-}" in
   '') ;;
+  --workspace-removal-api) task_tests=(tests/test_workspace_removal_api_pg.py tests/test_workspace_removal_pg.py
+    tests/test_account_workspace_binding_pg.py
+    tests/test_supervision_schema_pg.py::test_fresh_init_and_incremental_migration_have_matching_schema
+    tests/test_supervision_schema_pg.py::test_canonical_dump_regeneration_preserves_migration_blocks
+    tests/test_password_recovery_mail_pg.py::test_worker_uses_restricted_login_and_erases_sent_payload_without_changing_account) ;;
   --workspace-removal) task_tests=(tests/test_workspace_removal_pg.py tests/test_supervision_schema_pg.py::test_fresh_init_and_incremental_migration_have_matching_schema tests/test_supervision_schema_pg.py::test_canonical_dump_regeneration_preserves_migration_blocks) ;;
   --account-binding) task_tests=(tests/test_account_workspace_binding_pg.py) ;;
   --account-transition) task_tests=(tests/test_account_transition_pg.py) ;;
@@ -23,7 +28,7 @@ case "${1:-}" in
     tests/test_optimization_process.py tests/test_yearly_prediction_batch.py tests/test_yearly_weather_depots.py
     tests/test_supervision_privacy.py) ;;
   --workspace-backfill) task_tests=(tests/test_workspace_backfill_pg.py tests/test_workspace_backfill_compat_pg.py) ;;
-  --workspaces) task_tests+=(tests/test_workspace_removal_pg.py tests/test_workspace_api_pg.py tests/test_workspace_simulations_pg.py tests/test_workspace_backfill_pg.py tests/test_workspace_backfill_compat_pg.py tests/test_workspace_storage_pg.py tests/test_workspace_storage_runtime.py tests/test_workspace_preflight.py tests/test_workspace_preflight_pg.py tests/test_email_verification_storage_pg.py tests/test_email_verification_storage_runtime.py tests/test_docker_context.py) ;;
+  --workspaces) task_tests+=(tests/test_workspace_removal_api_pg.py tests/test_workspace_removal_pg.py tests/test_workspace_api_pg.py tests/test_workspace_simulations_pg.py tests/test_workspace_backfill_pg.py tests/test_workspace_backfill_compat_pg.py tests/test_workspace_storage_pg.py tests/test_workspace_storage_runtime.py tests/test_workspace_preflight.py tests/test_workspace_preflight_pg.py tests/test_email_verification_storage_pg.py tests/test_email_verification_storage_runtime.py tests/test_docker_context.py) ;;
   --email-verification-mail) task_tests+=(tests/test_email_verification_storage_pg.py tests/test_email_verification_storage_runtime.py tests/test_email_verification_mail.py tests/test_email_verification_mail_pg.py tests/test_password_recovery_mail.py tests/test_password_recovery_mail_pg.py tests/test_password_recovery_smtp.py tests/test_docker_context.py) ;;
   --email-verification) task_tests+=(tests/test_email_verification_storage_pg.py tests/test_email_verification_storage_runtime.py tests/test_password_recovery_storage_pg.py tests/test_password_recovery_storage_runtime.py tests/test_global_supervisor_schema_pg.py tests/test_docker_context.py) ;;
   --agency-options) task_tests=(tests/test_supervision_agency_options_pg.py tests/test_supervisor_authorization.py) ;;
@@ -42,7 +47,7 @@ case "${1:-}" in
   --password-recovery-context) task_tests=(tests/test_password_recovery_api_pg.py tests/test_password_recovery_confirm_pg.py tests/test_password_recovery_context_pg.py) ;;
   --password-recovery-all) task_tests+=(tests/test_password_recovery_storage_pg.py tests/test_password_recovery_storage_runtime.py tests/test_password_recovery_mail.py tests/test_password_recovery_mail_pg.py tests/test_password_recovery_api_pg.py tests/test_password_recovery_confirm_pg.py tests/test_password_recovery_audit_pg.py tests/test_password_recovery_adversarial_pg.py tests/test_supervision_privacy.py) ;;
   --cleanup) task_tests+=(tests/test_supervision_cleanup_pg.py tests/test_supervision_cleanup_cli.py tests/test_supervision_history_coverage.py) ;;
-  *) echo 'Usage: test_supervision_schema.sh [--workspace-removal|--account-binding|--account-transition|--verification-stack|--verification-accounts|--workspace-runtime|--workspace-legacy-main|--workspace-backfill|--workspace-preflight|--workspaces|--email-verification-mail|--email-verification|--agency-options|--public-agencies|--authorization|--sessions|--work|--api|--cleanup|--global|--global-auth|--global-provisioning|--global-api|--password-recovery|--password-recovery-mail|--password-recovery-api|--password-recovery-all]' >&2; exit 1 ;;
+  *) echo 'Usage: test_supervision_schema.sh [--workspace-removal-api|--workspace-removal|--account-binding|--account-transition|--verification-stack|--verification-accounts|--workspace-runtime|--workspace-legacy-main|--workspace-backfill|--workspace-preflight|--workspaces|--email-verification-mail|--email-verification|--agency-options|--public-agencies|--authorization|--sessions|--work|--api|--cleanup|--global|--global-auth|--global-provisioning|--global-api|--password-recovery|--password-recovery-mail|--password-recovery-api|--password-recovery-all]' >&2; exit 1 ;;
 esac
 if [[ "$#" -gt 1 ]]; then echo 'Only one fixed test mode is accepted.' >&2; exit 1; fi
 case "$task_image" in

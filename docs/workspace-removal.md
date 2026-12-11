@@ -2,10 +2,10 @@
 
 ## Status and scope
 
-This document defines the agreed follow-up to personal workspace creation and
-selection. Step 1 records the target behavior. The running API currently supports
-listing, addition and preference updates. Removal will be implemented in the
-remaining steps below.
+This document defines the agreed removal behavior. Steps 1 to 3 provide the
+documentation, database protections and authenticated API. The frontend removal
+action and recovery of other tabs are delivered in steps 4 and 5. The combined
+stack rehearsal and complete checks follow in step 6.
 
 An ordinary account may remove any of its empty personal workspaces, including
 the first company selected at registration. At least one company must remain
@@ -149,17 +149,52 @@ accepted. A partial index supports the pending-work check. Terminal cleanup
 history can retain the removed workspace ID.
 
 The new group receives function execution privileges and schema usage.
-Membership is an explicit deployment action after step 3 integrates the API,
-security snapshots, administrator scope and mail workers. Grant snapshot reads
-to mail roles separately from removal capability. Step 2 exercises the storage
-functions on disposable databases. API exposure and application use of the
-security snapshot are implemented in step 3.
+Migration 028 grants the workspace API the required function execution rights
+directly, preserving its existing role hierarchy. Mail API and worker roles
+receive snapshot reads separately. The dedicated remover group remains available
+to the isolated storage checks. Step 3 integrates the authenticated API and the
+security snapshot into account and mail operations.
 
 Run the dedicated storage checks with the following commands.
 
 ```sh
 taskset -c 0-7 bash scripts/test_supervision_schema.sh --workspace-removal
 SUPERVISION_TEST_POSTGRES_IMAGE=postgres:16-alpine taskset -c 0-7 bash scripts/test_supervision_schema.sh --workspace-removal
+```
+
+## Step 3 API and lifecycle implementation
+
+The API exposes GET /api/v1/workspaces/removal for batch eligibility and
+DELETE /api/v1/workspaces/{workspace_id} for removal. Responses include the
+remaining directory and validated reference/default values. A successful removal
+records account.updated with resource_type workspace. Audit failure rolls back
+the removal and account reference replacement.
+
+Authentication reads the preserved security agency from the database. Agency
+administration filters actors and managed accounts using that same affiliation.
+A subsequent role edit preserves it. Explicit authority changes retain their
+credential-invalidation behavior. Migration 028 also upgrades the account-security
+tracking trigger for installations that already applied the previous 027.
+
+Recovery and verification snapshots use the preserved security agency and the
+corrected recovery generation. Jobs queued before removal and proofs already
+delivered retain their bindings and expiry. Login sessions remain valid across
+removal. Password reset and email change continue to revoke sessions at
+confirmation.
+
+The optional-schema check recognizes the private security table, snapshot function
+and reference constraint. A partial removal installation fails closed.
+Pre-removal installations continue to use their existing identity fields.
+Runtime storage validation compares function bodies to packaged migration 027
+and checks service execution rights and absence of direct private-table access.
+Both migration files are included in the image allow-list.
+
+Run the API/lifecycle, storage and compatibility regressions with the following
+commands.
+
+```sh
+taskset -c 0-7 bash scripts/test_supervision_schema.sh --workspace-removal-api
+SUPERVISION_TEST_POSTGRES_IMAGE=postgres:16-alpine taskset -c 0-7 bash scripts/test_supervision_schema.sh --workspace-removal-api
 ```
 
 ## Acceptance and local verification

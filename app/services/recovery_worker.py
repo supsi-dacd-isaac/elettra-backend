@@ -8,6 +8,7 @@ from uuid import UUID
 from sqlalchemy import func, insert, select, text, update, literal_column
 from sqlalchemy.exc import SQLAlchemyError
 from app.models import PasswordRecoveryJobs as Jobs, PasswordResetTokens as Tokens, Users
+from app.core.account_security import account_security_snapshot, workspace_security_installed
 from app.services.recovery_crypto import RecoveryError, binding, matches, seal, unseal, token_digest
 from app.services.recovery_mail import send_mail
 
@@ -30,7 +31,12 @@ async def status(sessions):
 
 
 async def user_snapshot(db, id):
-    return (await db.execute(select(*USER_COLUMNS).where(Users.id == UUID(str(id))))).mappings().first()
+    user = (await db.execute(select(*USER_COLUMNS).where(Users.id == UUID(str(id))))).mappings().first()
+    if user is None or not await workspace_security_installed(db):
+        return user
+    security = await account_security_snapshot(db, user['id'])
+    return {**user, 'company_id': security['security_agency_id'],
+            'recovery_generation': security['recovery_generation']}
 
 
 async def finish(sessions, row, state, *, retry=False):

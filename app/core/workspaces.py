@@ -43,9 +43,10 @@ async def request_workspace(request, db, owner_id):
 
 def administrative_agency(account):
     # Controlled legacy affiliation; self-service workspace creation cannot modify it.
-    if account.role != 'admin' or account.company_id is None:
+    agency = getattr(account, 'security_agency_id', account.company_id)
+    if account.role != 'admin' or agency is None:
         raise HTTPException(403, 'Agency administrator required')
-    return account.company_id
+    return agency
 
 
 # PostgreSQL enforces the same boundary for ORM queries, raw SQL, joins and pagination.
@@ -147,7 +148,7 @@ async def business_actor(request, db, user):
             raise HTTPException(409, 'Workspace mode is disabled')
         return user
     context = await request_workspace(request, db, user.id)
-    catalog_admin = (user.role == 'admin' and user.company_id == context.agency_id
+    catalog_admin = (user.role == 'admin' and administrative_agency(user) == context.agency_id
                      and path.startswith('/api/v1/gtfs/gtfs-'))
     if path in ('/api/v1/gtfs/gtfs-routes/', '/api/v1/gtfs/gtfs-trips/', '/api/v1/gtfs/gtfs-stops/') and request.method == 'POST' and not catalog_admin:
         raise HTTPException(403, 'Administrative agency scope required')
