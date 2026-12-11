@@ -89,7 +89,7 @@ class _ReadySession:
                 assert "CAST(:algorithm AS text)" in sql
                 assert "CAST(:roads_release AS text)" in sql
             return _ScalarResult(row=(984, 984, 0, 0, 0))
-        if "workspace_restrict" in sql:
+        if "elevation_profile_cleanup_jobs" in sql and "contype = 'f'" in sql:
             return _ScalarResult(row=(False,))
         if "SELECT 1" in sql:
             return _ScalarResult()

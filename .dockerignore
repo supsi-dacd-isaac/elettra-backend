@@ -83,4 +83,5 @@ ops/**
 !db/migrations/022_workspace_simulations.sql
 !db/migrations/023_workspace_account_transition.sql
 !db/migrations/024_workspace_historical_access.sql
+!db/migrations/025_workspace_elevation_outbox.sql
 !scripts/workspace_visibility.py

@@ -42,6 +42,9 @@ work in the workspace for their original company.
    API rules and binds each readable record to that user's initial workspace.
    The migration preserves the v1 journal and business payloads. Its first run
    requires a single-company snapshot; a completed migration can be rerun.
+   Apply `db/migrations/025_workspace_elevation_outbox.sql` before restarting the
+   elevation worker. The cleanup queue retains its workspace stamp and can outlive
+   the deleted trip or workspace. The API and worker both check the queue schema.
 5. The restricted API login needs its normal application grants,
    `elettra_workspace_api` and `elettra_verification_api`. Give the separate
    mail worker `elettra_verification_worker` and maintenance login

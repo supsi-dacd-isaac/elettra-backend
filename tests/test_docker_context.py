@@ -60,7 +60,7 @@ def test_operator_commands_and_incremental_migrations_ship_without_dev_scripts()
                  'scripts/password_recovery_worker.py','scripts/send_recovery_mail.py', 'scripts/email_verification_worker.py', 'scripts/workspace_preflight.py', 'scripts/workspace_backfill.py', 'scripts/workspace_visibility.py',
                  'db/migrations/012_auth_attempt_counters.sql', 'db/migrations/013_supervision_schema.sql',
                  'db/migrations/014_simulation_audit_operation.sql', 'db/migrations/015_supervision_history_floors.sql', 'db/migrations/016_global_supervisor_storage.sql',
-                 'db/migrations/017_password_recovery.sql', 'db/migrations/018_email_verification.sql', 'db/migrations/019_personal_workspaces.sql', 'db/migrations/020_workspace_backfill_decisions.sql', 'db/migrations/021_workspace_operations.sql', 'db/migrations/022_workspace_simulations.sql', 'db/migrations/023_workspace_account_transition.sql', 'db/migrations/024_workspace_historical_access.sql',
+                 'db/migrations/017_password_recovery.sql', 'db/migrations/018_email_verification.sql', 'db/migrations/019_personal_workspaces.sql', 'db/migrations/020_workspace_backfill_decisions.sql', 'db/migrations/021_workspace_operations.sql', 'db/migrations/022_workspace_simulations.sql', 'db/migrations/023_workspace_account_transition.sql', 'db/migrations/024_workspace_historical_access.sql', 'db/migrations/025_workspace_elevation_outbox.sql',
                  'ops/revoke_restored_sessions.sql', 'ops/enforce_global_supervisors.sql'):
         assert (repository/name).is_file()
         assert '!'+name in rules

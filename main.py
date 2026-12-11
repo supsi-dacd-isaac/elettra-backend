@@ -221,30 +221,20 @@ async def validate_elevation_jobs_schema(session) -> None:
     cleanup_fk_result = await session.execute(
         text(
             """
-            WITH workspace_column AS (
-                SELECT attnum FROM pg_attribute
-                WHERE attrelid='public.elevation_profile_cleanup_jobs'::regclass
-                  AND attname='personal_workspace_id' AND NOT attisdropped
-            ), foreign_keys AS (
-                SELECT (conkey=ARRAY[(SELECT attnum FROM workspace_column)]
-                    AND confrelid=to_regclass('public.personal_workspaces')
-                    AND confkey=ARRAY[(SELECT attnum FROM pg_attribute WHERE
-                        attrelid=to_regclass('public.personal_workspaces') AND attname='id' AND NOT attisdropped)]
-                    AND confdeltype='r' AND confupdtype='a' AND convalidated AND NOT condeferrable
-                ) IS TRUE AS workspace_restrict
-                FROM pg_constraint WHERE conrelid='public.elevation_profile_cleanup_jobs'::regclass
-                  AND contype='f'
+            SELECT EXISTS (
+                SELECT 1
+                FROM pg_constraint
+                WHERE conrelid = 'public.elevation_profile_cleanup_jobs'::regclass
+                  AND contype = 'f'
             )
-            SELECT EXISTS (SELECT FROM foreign_keys WHERE NOT workspace_restrict)
-                OR (EXISTS (SELECT FROM workspace_column)
-                    AND NOT EXISTS (SELECT FROM foreign_keys WHERE workspace_restrict))
             """
         )
     )
     if bool(cleanup_fk_result.scalar_one()):
         raise RuntimeError(
-            "Invalid elevation cleanup reference: only the optional restricted workspace key is supported. "
-            "The outbox must survive trip deletion."
+            "elevation_profile_cleanup_jobs must not "
+            "have a foreign key because the outbox must survive trip deletion; "
+            "apply migration 025 to a workspace installation"
         )
 
     cleanup_index_result = await session.execute(

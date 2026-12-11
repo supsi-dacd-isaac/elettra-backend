@@ -173,7 +173,7 @@ Settings, and each owner has a separate workspace for each selected company.
 See the [account API](docs/email-verification-contract.md), [workspace API](docs/workspace-runtime.md)
 and [coordinated migration, configuration and rollback guide](docs/workspace-verification-rollout.md).
 
-On an existing database, complete the initial backfill and migrations 021–024 before
+On an existing database, complete the initial backfill and migrations 021–025 before
 enabling workspaces. The rollout guide includes the per-account visibility check.
 
 The [supervision and activity audit contract](docs/supervision-contract.md)

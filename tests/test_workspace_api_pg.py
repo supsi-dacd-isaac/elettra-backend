@@ -97,11 +97,12 @@ async def test_private_auxiliary_trip_and_depot_cannot_cross_company_tabs(active
     from sqlalchemy import text
     from app.core.workspaces import WorkspaceContext, bind_workspace
     x = active
+    await x.c.execute((ROOT/'db/migrations/025_workspace_elevation_outbox.sql').read_text())
     second = (await x.client.post(BASE, headers=x.auth, json={'agency_id':str(x.other_agency)})).json()['id']
     route = await x.c.fetchval("INSERT INTO public.gtfs_routes(route_id,agency_id) VALUES('line',$1) RETURNING id",x.agency)
     calendar = await x.c.fetchval("""INSERT INTO public.gtfs_calendar(service_id,monday,tuesday,wednesday,thursday,
         friday,saturday,sunday,start_date,end_date) VALUES('service',1,1,1,1,1,0,0,'2020-01-01','2030-01-01') RETURNING id""")
-    await x.c.execute(f'GRANT SELECT,INSERT ON public.gtfs_trips,public.gtfs_stops,public.depots,public.gtfs_stops_times,public.elevation_profile_jobs TO {RUNTIME}')
+    await x.c.execute(f'GRANT SELECT,INSERT ON public.gtfs_trips,public.gtfs_stops,public.depots,public.gtfs_stops_times,public.elevation_profile_jobs,public.elevation_profile_cleanup_jobs TO {RUNTIME}')
     await x.c.execute(f'GRANT SELECT ON public.gtfs_routes TO {RUNTIME}')
     async with x.db.sessions() as db:
         await bind_workspace(db,WorkspaceContext(x.initial,x.user,x.agency))
@@ -112,13 +113,19 @@ async def test_private_auxiliary_trip_and_depot_cannot_cross_company_tabs(active
         await db.execute(text('INSERT INTO public.gtfs_stops_times(trip_id,stop_id,stop_sequence) VALUES(:trip,:stop,1)'),dict(trip=trip,stop=stop))
         await db.execute(text("""INSERT INTO public.elevation_profile_jobs(trip_id,payload,output_object_name)
             VALUES(:trip,jsonb_build_object('owner_user_id',cast(:owner AS text)),'synthetic')"""),dict(trip=trip,owner=str(x.user)))
+        cleanup_workspace = await db.scalar(text("""INSERT INTO public.elevation_profile_cleanup_jobs(trip_id,payload)
+            VALUES(:trip,'{}') RETURNING personal_workspace_id"""), {'trip':trip})
+        assert cleanup_workspace == x.initial
         await db.commit()
         assert await db.scalar(text('SELECT count(*) FROM depots')) == 1
     async with x.db.sessions() as db:
         from uuid import UUID
         await bind_workspace(db,WorkspaceContext(UUID(second),x.user,x.other_agency))
-        for table in ('depots','gtfs_stops','gtfs_trips','gtfs_stops_times','elevation_profile_jobs'):
+        for table in ('depots','gtfs_stops','gtfs_trips','gtfs_stops_times','elevation_profile_jobs','elevation_profile_cleanup_jobs'):
             assert await db.scalar(text('SELECT count(*) FROM public.'+table)) == 0
+    await x.c.execute('DELETE FROM public.gtfs_stops_times WHERE trip_id=$1',trip)
+    await x.c.execute('DELETE FROM public.gtfs_trips WHERE id=$1',trip)
+    assert await x.c.fetchval('SELECT personal_workspace_id FROM public.elevation_profile_cleanup_jobs WHERE trip_id=$1',trip) == x.initial
 
 
 @pytest.mark.asyncio

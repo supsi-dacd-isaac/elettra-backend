@@ -7,6 +7,7 @@ from test_auth_sessions_pg import login
 
 MIGRATION = ROOT/'db/migrations/023_workspace_account_transition.sql'
 HISTORY = ROOT/'db/migrations/024_workspace_historical_access.sql'
+OUTBOX = ROOT/'db/migrations/025_workspace_elevation_outbox.sql'
 
 
 @pytest.mark.asyncio
@@ -56,8 +57,21 @@ async def test_incomplete_backfill_refuses_cutover_without_mutation(active):
 @pytest.mark.asyncio
 async def test_final_schema_preserves_elevation_cleanup_after_trip_deletion(active):
     x = active
+    # Migration 022 introduced a workspace FK that the deployed worker rejects.
+    async with x.db.admin_sessions() as db:
+        with pytest.raises(RuntimeError, match='migration 025'):
+            await validate_elevation_jobs_schema(db)
+    original = await x.c.fetchrow("""INSERT INTO public.elevation_profile_cleanup_jobs(trip_id,payload)
+        VALUES(gen_random_uuid(),'{}') RETURNING *""")
+    await x.c.execute(OUTBOX.read_text())
+    await x.c.execute(OUTBOX.read_text())
+    assert await x.c.fetchrow('SELECT * FROM public.elevation_profile_cleanup_jobs WHERE id=$1', original['id']) == original
+    assert not await x.c.fetchval("""SELECT EXISTS (SELECT FROM pg_constraint
+        WHERE conrelid='public.elevation_profile_cleanup_jobs'::regclass AND contype='f')""")
     async with x.db.admin_sessions() as db:
         await validate_elevation_jobs_schema(db)
+    # Add an unexpected trip FK to the empty queue to verify the startup guard.
+    await x.c.execute('DELETE FROM public.elevation_profile_cleanup_jobs WHERE id=$1', original['id'])
     await x.c.execute("""ALTER TABLE public.elevation_profile_cleanup_jobs
         ADD FOREIGN KEY (trip_id) REFERENCES public.gtfs_trips(id) ON DELETE CASCADE""")
     async with x.db.admin_sessions() as db:

@@ -3395,3 +3395,12 @@ CREATE POLICY ws_shared_read ON public.trip_predictions FOR SELECT TO elettra_wo
     USING (public.ws_id() IS NOT NULL AND EXISTS
            (SELECT FROM public.prediction_runs p WHERE p.id=trip_predictions.prediction_run_id));
 COMMIT;
+
+-- Incremental schema transition: 025_workspace_elevation_outbox.sql
+-- The elevation worker checks that the durable cleanup queue has no foreign keys.
+-- Keep the stamped workspace UUID for scoped reads after its source has been deleted.
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+ALTER TABLE public.elevation_profile_cleanup_jobs
+    DROP CONSTRAINT IF EXISTS elevation_profile_cleanup_jobs_personal_workspace_id_fkey;
+COMMIT;
