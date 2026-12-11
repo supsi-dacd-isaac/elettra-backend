@@ -12,6 +12,7 @@ task_tests=(tests/test_supervision_schema_pg.py tests/test_supervision_schema_ru
 task_legacy_root=""
 case "${1:-}" in
   '') ;;
+  --account-binding) task_tests=(tests/test_account_workspace_binding_pg.py) ;;
   --workspace-preflight) task_tests=(tests/test_workspace_preflight.py tests/test_workspace_preflight_pg.py tests/test_docker_context.py) ;;
   --workspace-legacy-main) task_tests=(tests/test_workspace_backfill_compat_pg.py) ;;
   --workspace-runtime) task_tests=(tests/test_workspace_api_pg.py tests/test_workspace_simulations_pg.py

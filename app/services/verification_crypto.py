@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import EmailStr, TypeAdapter
 from app.core.password_recovery_config import key_bytes
-from app.services.recovery_crypto import RecoveryError, seal, unseal
+from app.services.recovery_crypto import RecoveryError, account_binding_fields, seal, unseal
 
 REQUEST_NAMESPACE = 'elettra-email-request-v1'
 JOB_NAMESPACE = 'elettra-email-job-v1'
@@ -56,9 +56,7 @@ def email_identity(email, settings, version):
 
 
 def credential_binding(user, settings, version):
-    return _mac(['elettra-email-credential-v1', str(user['id']), user['email'].strip().casefold(),
-                 user['password_hash'], user['role'], str(user['company_id']) if user['company_id'] else None,
-                 user.get('recovery_generation', 0)], settings, version)
+    return _mac(['elettra-email-credential-v1', *account_binding_fields(user)], settings, version)
 
 
 def proof_binding(request, settings, version):

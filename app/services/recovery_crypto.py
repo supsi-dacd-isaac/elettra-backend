@@ -15,11 +15,20 @@ class RecoveryError(Exception):
         super().__init__(code)
 
 
+def account_binding_fields(user):
+    """Version 1 uses the stored account affiliation, never an active workspace.
+
+    Keeping the wire order preserves prepared jobs and outstanding proofs.
+    """
+    return [str(user['id']), user['email'].strip().casefold(), user['password_hash'],
+            user['role'], str(user['company_id']) if user['company_id'] else None,
+            user.get('recovery_generation', 0)]
+
+
 def binding(user, settings, version):
     if version not in settings.binding_keys:
         raise RecoveryError()
-    values = ['elettra-password-recovery-binding-v1', str(user['id']), user['email'].strip().casefold(),
-              user['password_hash'], user['role'], str(user['company_id']) if user['company_id'] else None, user.get('recovery_generation', 0)]
+    values = ['elettra-password-recovery-binding-v1', *account_binding_fields(user)]
     return hmac.new(key_bytes(settings.binding_keys[version]), json.dumps(values, separators=(',', ':')).encode(), hashlib.sha256).hexdigest()
 
 
