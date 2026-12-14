@@ -90,6 +90,34 @@ def test_real_mail_modes_require_https_and_verified_smtp(mode, tls):
     assert 'private-smtp-canary' not in config.model_dump_json() and 'private-smtp-canary' not in repr(config)
 
 
+def test_staging_http_email_links_use_the_explicit_destination(monkeypatch):
+    from app.services.recovery_mail import render_mail as render_recovery
+    from test_password_recovery_mail import recovery_settings
+
+    url = 'http://frontend.example:55558/elettra/'
+    monkeypatch.setenv('ELETTRA_DEPLOYMENT_ENV', 'staging')
+    monkeypatch.setenv('ELETTRA_STAGING_HTTP_BASE_URL', url)
+    mail = dict(transport='smtp', host='smtp.example.com', port=587, tls='starttls',
+                username='test', password='synthetic')
+    payload = dict(email='test@example.com', language='it', token='A' * 43)
+    for factory, render, purpose, route in (
+        (verification_settings, render_mail, 'email_change', 'confirm-email-change'),
+        (recovery_settings, render_recovery, 'reset_link', 'reset-password'),
+    ):
+        options = dict(mode='staging', public_base_url=url, mail=mail)
+        message = message_from_string(render(mail_row(purpose), payload, factory(**options)))
+        for part in message.get_payload():
+            assert url + '#' + route + '?token=' + payload['token'] in part.get_payload(decode=True).decode()
+        with pytest.raises(ValidationError):
+            factory(**{**options, 'public_base_url': url + 'nested/elettra/'})
+        with pytest.raises(ValidationError):
+            factory(**{**options, 'mail': {**mail, 'tls': 'none'}})
+        with monkeypatch.context() as production:
+            production.setenv('ELETTRA_DEPLOYMENT_ENV', 'production')
+            with pytest.raises(ValidationError):
+                factory(**options)
+
+
 @pytest.mark.parametrize('tamper', ['cipher', 'nonce', 'id', 'purpose', 'kind', 'key'])
 def test_job_envelopes_bind_id_purpose_kind_and_keys(tamper):
     config=verification_settings();row=mail_row()

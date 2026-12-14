@@ -18,7 +18,7 @@ need no new secrets while disabled. Enable personal workspaces and complete migr
 | `EMAIL_VERIFICATION_REQUEST_GLOBAL_LIMIT` / `EMAIL_VERIFICATION_CONFIRM_GLOBAL_LIMIT` | Delivery intents and proof attempts per hour, default 300 and 1000. |
 | `EMAIL_VERIFICATION_REQUEST_COOLDOWN_SECONDS` | Minimum interval between resend requests for one email, default 60 seconds. |
 | `EMAIL_VERIFICATION_MODE` | `local`, `staging` or `production`. |
-| `EMAIL_VERIFICATION_PUBLIC_BASE_URL` | Fixed frontend URL ending `/elettra/`; HTTP loopback allowed locally, HTTPS required otherwise. No query, fragment or embedded credentials. |
+| `EMAIL_VERIFICATION_PUBLIC_BASE_URL` | Fixed frontend URL ending `/elettra/`. Use HTTPS in production, loopback in development and HTTPS or the explicitly approved URL in staging. Exclude query, fragment and embedded credentials. |
 | `EMAIL_VERIFICATION_ENCRYPTION_KEYS` | Secret JSON map of version identifiers to base64-encoded 32-byte random AES keys. |
 | `EMAIL_VERIFICATION_BINDING_KEYS` | Independent versioned 32-byte random HMAC keys, with the same encoding. |
 | `EMAIL_VERIFICATION_ACTIVE_ENCRYPTION_KEY` / `EMAIL_VERIFICATION_ACTIVE_BINDING_KEY` | Existing key versions used for new envelopes/bindings. |
@@ -44,10 +44,9 @@ history. Real institutional SMTP still needs operator configuration and a later
 delivery check.
 
 Local mode accepts only loopback frontend URLs and credential-free Mailpit on
-an allowed local service/loopback host. Remote modes require HTTPS and verified
-SMTP TLS even when staging itself is reachable only inside the institutional
-network. The current HTTP staging URL therefore needs an HTTPS arrangement
-before enabling this feature there. SMTP OAuth2 uses an externally managed
+an allowed local service/loopback host. Staging can opt in to a single HTTP
+frontend URL through the [private deployment configuration](../deploy/README.md#private-configuration).
+Staging and production require verified SMTP TLS. SMTP OAuth2 uses an externally managed
 token; acquisition and renewal belong to the deployment's secret process.
 
 ## Payload and message boundaries

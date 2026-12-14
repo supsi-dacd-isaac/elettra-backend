@@ -1,9 +1,10 @@
 """Opt-in recovery configuration; disabled deployments need no mail secrets."""
 import base64
+import os
 from typing import Literal
 from urllib.parse import urlsplit
 
-from app.core.deployment import EnvironmentMode
+from app.core.deployment import EnvironmentMode, staging_http_base_url
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from app.core.auth_counter_config import RequestLimitPolicy
@@ -113,8 +114,14 @@ class PasswordRecoverySettings(BaseModel):
 
     @model_validator(mode='after')
     def readiness(self):
+        staging_url = staging_http_base_url()
+        deployment = os.environ.get('ELETTRA_DEPLOYMENT_ENV')
         if not self.enabled:
+            if deployment == 'production' and self.public_base_url.lower().startswith('http:'):
+                raise ValueError('Production recovery requires HTTPS')
             return self
+        if deployment in {'staging', 'production'} and self.mode != deployment:
+            raise ValueError('Recovery mode must match ELETTRA_DEPLOYMENT_ENV')
         if self.active_encryption_key not in self.encryption_keys or self.active_binding_key not in self.binding_keys:
             raise ValueError('Configure active recovery encryption and binding keys')
         keys = [key_bytes(k) for k in (*self.encryption_keys.values(), *self.binding_keys.values())]
@@ -133,8 +140,8 @@ class PasswordRecoverySettings(BaseModel):
         if self.mode == 'local':
             if not local or url.scheme not in {'http', 'https'}:
                 raise ValueError('Development recovery requires a loopback frontend')
-        elif url.scheme != 'https' or local:
-            raise ValueError('Non-local recovery requires a public HTTPS frontend')
+        elif local or (url.scheme != 'https' and self.public_base_url != staging_url):
+            raise ValueError('Recovery requires HTTPS unless the exact staging HTTP URL is explicitly enabled')
         # The API needs the public URL and token keys. Only mail services need
         # transport settings, but always validate them when explicitly supplied.
         if 'mail' in self.model_fields_set:

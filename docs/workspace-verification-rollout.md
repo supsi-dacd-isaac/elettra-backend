@@ -92,7 +92,8 @@ For staging and production supply separate Turnstile widgets, the public fronten
 sitekey, backend secret and allowed hostnames. Both browser and API need outbound
 HTTPS to Cloudflare. An internal staging frontend can remain internal. Configure
 an HTTPS URL accessible to the intended recipients, including any VPN
-requirement. A plain HTTP staging URL cannot be used for real verification mail.
+requirement. Internal staging can temporarily opt in to its exact HTTP URL
+using the [private deployment configuration](../deploy/README.md#private-configuration).
 Use certificate-verified SMTP with the authorized sender and credentials from
 private deployment configuration. Supply DSNs, SMTP authentication, private
 sender settings and versioned encryption/binding keys through that environment's

@@ -278,7 +278,8 @@ those tests must never send real institutional mail.
 Build links from an explicit environment-owned public frontend base URL,
 including the `/elettra/` path. Never trust request `Host`, forwarded host,
 `Origin`, arbitrary redirect parameters or a user-submitted callback URL.
-Staging/production require HTTPS; explicit local mode permits loopback HTTP.
+Production requires HTTPS. Staging defaults to HTTPS and can explicitly allow
+one HTTP base URL for testing. Development permits loopback HTTP.
 The SPA entry is `#reset-password?token=<secret>`; the token is inside the URL
 fragment, not an HTTP query/path that reverse-proxy access logs receive.
 

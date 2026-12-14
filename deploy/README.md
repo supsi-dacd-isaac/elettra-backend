@@ -27,7 +27,17 @@ In development, configure the Mailpit service with transport `mailpit`, TLS
 `none`, and its private listener. Use its local mailbox and Cloudflare test keys.
 In staging and production, use transport `smtp` and TLS `starttls`. The two
 environments can use identical SMTP settings. Each environment needs its own
-widget pair, recovery keys and HTTPS frontend URL. Keyring formats and required
+widget pair and recovery keys. Use an HTTPS frontend URL by default.
+For an internal HTTP staging site, set `ELETTRA_STAGING_HTTP_BASE_URL` in
+`~/.config/elettra/staging/recovery.env` to the exact frontend URL including
+the port and trailing `/elettra/`. Set `PASSWORD_RECOVERY_PUBLIC_BASE_URL`
+and `EMAIL_VERIFICATION_PUBLIC_BASE_URL` to that same URL in their service
+configurations. Supply the exception to the verification worker as well.
+The API and mail workers require `ELETTRA_DEPLOYMENT_ENV=staging` to use it.
+Use dedicated test credentials because HTTP carries passwords and tokens in cleartext.
+When HTTPS becomes available, update both URLs and remove the exception from
+the API and workers before recreating them. Production rejects the exception.
+Keyring formats and required
 database privileges are documented in `docs/password-recovery-mail.md` in the
 backend source.
 

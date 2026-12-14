@@ -19,7 +19,7 @@ configure API and worker:
 | --- | --- |
 | `PASSWORD_RECOVERY_ENABLED` | Explicit opt-in, default false. |
 | `PASSWORD_RECOVERY_MODE` | `local`, `staging` or `production`. |
-| `PASSWORD_RECOVERY_PUBLIC_BASE_URL` | Explicit frontend URL ending `/elettra/`; loopback HTTP is allowed only locally, otherwise HTTPS is required. |
+| `PASSWORD_RECOVERY_PUBLIC_BASE_URL` | Explicit frontend URL ending `/elettra/`. Development supports loopback HTTP. Staging defaults to HTTPS and can opt in to one exact HTTP URL through the [private deployment configuration](../deploy/README.md#private-configuration). Production requires HTTPS. |
 | `PASSWORD_RECOVERY_ENCRYPTION_KEYS` | JSON object of version identifiers to base64-encoded 32-byte random AES keys. Secret; excluded from dumps/repr. |
 | `PASSWORD_RECOVERY_BINDING_KEYS` | Separate versioned 32-byte random HMAC keys, same encoding/privacy. |
 | `PASSWORD_RECOVERY_ACTIVE_ENCRYPTION_KEY` / `PASSWORD_RECOVERY_ACTIVE_BINDING_KEY` | Existing key versions used for new payloads/bindings; keep old versions until outstanding links/jobs expire. |

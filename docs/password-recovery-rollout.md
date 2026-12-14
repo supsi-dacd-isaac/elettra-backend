@@ -77,8 +77,10 @@ an otherwise isolated browser run. The harness applies the eight-CPU limit.
    `PASSWORD_RECOVERY_ENABLED=true`. The overlay adds loopback Mailpit UI
    (default port 18025), no host SMTP port and no relay. Use official Turnstile
    local keys. This needs no institutional mailbox or password.
-7. In staging/production use `mode=staging/production`, HTTPS public URL and
-   `mail.transport=smtp` with verified STARTTLS or implicit TLS. The planned
+7. In staging/production use the matching mode and an HTTPS public URL.
+   For temporary internal staging over HTTP, follow the
+   [private deployment configuration](../deploy/README.md#private-configuration).
+   Configure `mail.transport=smtp` with verified STARTTLS. The planned
    sender is `elettra@supsi.ch`; IT must supply the approved SMTP endpoint,
    authentication method and sender authorization. Password and OAuth2
    authentication are mutually exclusive. Mailpit/test keys/remote plaintext

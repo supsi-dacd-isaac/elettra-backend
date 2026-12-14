@@ -1,5 +1,6 @@
 """Configuration checks shared by release preflight and service startup."""
 import os
+import re
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
@@ -13,6 +14,23 @@ def normalize_mode(value):
 
 
 EnvironmentMode = Annotated[Literal["local", "staging", "production"], BeforeValidator(normalize_mode)]
+
+
+def staging_http_base_url():
+    """An explicit private setting shared by both mail flows and their workers."""
+    value = os.environ.get("ELETTRA_STAGING_HTTP_BASE_URL")
+    if value is None:
+        return None
+    if os.environ.get("ELETTRA_DEPLOYMENT_ENV") != "staging":
+        raise ValueError("ELETTRA_STAGING_HTTP_BASE_URL is allowed only in staging")
+    # Require the literal URL used in the emails. Reject credentials, alternate
+    # paths, percent escapes, query strings and fragments in the exception.
+    if not re.fullmatch(r"http://[a-zA-Z0-9.-]+(?::[0-9]+)?/elettra/", value):
+        raise ValueError("Invalid ELETTRA_STAGING_HTTP_BASE_URL")
+    url = urlsplit(value)
+    if url.hostname in {"localhost", "127.0.0.1"} or url.port == 0:
+        raise ValueError("Invalid ELETTRA_STAGING_HTTP_BASE_URL")
+    return value
 
 
 def require_variables(*names):

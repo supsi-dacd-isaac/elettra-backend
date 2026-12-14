@@ -95,6 +95,22 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "TURNSTILE_SECRET_KEY"):
             release.prepare(self.args, self.roles)
 
+    def test_staging_http_exception_is_scoped_to_the_private_mail_configuration(self):
+        key = "ELETTRA_STAGING_HTTP_BASE_URL"
+        url = "http://frontend.example:55558/elettra/"
+        self.write("recovery.env", f"PASSWORD_RECOVERY_ENABLED=true\n{key}={url}\n")
+        services = release.prepare(self.args, self.roles)["services"]
+        self.assertEqual(services["api"]["environment"][key], url)
+        self.assertEqual(services["mail"]["environment"][key], url)
+        self.assertNotIn(key, services["web"]["environment"])
+
+        self.write("recovery.env", "PASSWORD_RECOVERY_ENABLED=true\n")
+        site = json.loads(self.site.read_text())
+        site["services"]["api"]["environment"] = {key: url}
+        self.site.write_text(json.dumps(site))
+        with self.assertRaisesRegex(ValueError, key):
+            release.prepare(self.args, self.roles)
+
     def test_requires_an_existing_service_and_an_immutable_release_image(self):
         with self.assertRaisesRegex(ValueError, "owning project"):
             release.prepare(self.args, {"frontend": "typo"})

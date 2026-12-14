@@ -66,6 +66,8 @@ def file_values(directory, names):
 
 
 def belongs_to(name, file):
+    if name == "ELETTRA_STAGING_HTTP_BASE_URL":
+        return file == "recovery.env"
     if name in SERVICE_DATABASES or name == "ELETTRA_DEPLOYMENT_ENV":
         return False
     if file == "frontend.env":
@@ -128,7 +130,8 @@ def prepare(args, roles):
             if key in SERVICE_DATABASES:
                 if role != "worker" or key != "PASSWORD_RECOVERY_WORKER_DATABASE_URL":
                     raise ValueError(f"{key} must be scoped to its dedicated service")
-            elif (key in expected[service] or key.startswith(MANAGED_PREFIXES) or key == "RECOVERY_MAIL_TRANSPORT"):
+            elif (key in expected[service] or key.startswith(MANAGED_PREFIXES)
+                  or key in {"RECOVERY_MAIL_TRANSPORT", "ELETTRA_STAGING_HTTP_BASE_URL"}):
                 if key not in expected[service] or env.get(key) != expected[service][key]:
                     raise ValueError(f"{service}: set {key} only through the private configuration files")
     return overlay
