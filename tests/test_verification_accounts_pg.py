@@ -203,9 +203,65 @@ async def test_email_change_conflict_requires_reauthentication(environment, auth
     response = await x.client.post('/auth/email-change/request', headers=x.auth if authenticated else {},
         json={'email':'alreadyused@example.com','current_password':PASSWORD if correct_password else 'wrong'})
     assert response.status_code == expected
+    if authenticated:
+        assert response.headers['X-Email-Change-Attempts-Remaining'] == '3'
+    else:
+        assert 'X-Email-Change-Attempts-Remaining' not in response.headers
     if expected == 409:
         assert response.json()['detail'] == {'code':'email_verification_address_in_use'}
     else:
         assert 'address_in_use' not in response.text
     assert await x.c.fetchval('SELECT count(*) FROM public.email_verification_jobs') == 0
     assert await x.c.fetchval('SELECT count(*) FROM public.email_verification_requests') == 0
+
+
+@pytest.mark.asyncio
+async def test_four_email_changes_in_one_hour(environment):
+    from test_auth_sessions_pg import PASSWORD
+    x = environment
+    path = '/auth/email-change/request'
+    count = 'X-Email-Change-Attempts-Remaining'
+    body = {'email': 'new-address@example.org', 'current_password': PASSWORD}
+    for remaining in (3, 2, 1, 0):
+        response = await x.client.post(path, headers=x.auth, json=body)
+        assert response.status_code == 202
+        assert response.headers[count] == str(remaining)
+    response = await x.client.post(path, headers=x.auth, json={**body, 'email':'another@example.org'})
+    assert response.status_code == 429 and response.headers[count] == '0'
+    assert 0 < int(response.headers['Retry-After']) <= 3600
+    assert await x.c.fetchval('SELECT count(*) FROM public.email_verification_jobs') == 4
+    # Move only this account's four test attempts beyond the sliding window.
+    store = api.auth.get_auth_attempt_store()
+    key = store._key('email_change', 'account', str(x.user), 3600)
+    await x.c.execute("""UPDATE public.auth_attempt_counters SET
+        events=ARRAY(SELECT t - interval '1 hour' FROM unnest(events) t),
+        expires_at=expires_at - interval '1 hour' WHERE key_hash=$1""", key)
+    response = await x.client.post(path, headers=x.auth, json={**body, 'email':'another@example.org'})
+    assert response.status_code == 202 and response.headers[count] == '3'
+
+
+@pytest.mark.asyncio
+async def test_occupied_address_uses_only_the_request_budget(environment):
+    from test_auth_sessions_pg import PASSWORD
+    x = environment
+    email = 'occupied@example.org'
+    await x.c.execute('UPDATE public.users SET email=$1 WHERE id=$2', email, x.other_user)
+    body = {'email':email, 'current_password':PASSWORD}
+    for remaining in (3, 2, 1, 0):
+        response = await x.client.post('/auth/email-change/request', headers=x.auth, json=body)
+        assert response.status_code == 409
+        assert response.headers['X-Email-Change-Attempts-Remaining'] == str(remaining)
+    store = api.auth.get_auth_attempt_store()
+    key = store._key('verification_delivery', 'account', email, 3600)
+    assert not await x.c.fetchval('SELECT 1 FROM public.auth_attempt_counters WHERE key_hash=$1', key)
+
+
+@pytest.mark.asyncio
+async def test_parallel_email_changes_count_password_failures_atomically(environment):
+    x = environment
+    async def attempt():
+        response = await x.client.post('/auth/email-change/request', headers=x.auth,
+            json={'email':'new-address@example.org','current_password':'wrong'})
+        return response.status_code, int(response.headers['X-Email-Change-Attempts-Remaining'])
+    assert sorted(await asyncio.gather(*(attempt() for _ in range(5)))) == [
+        (403, 0), (403, 1), (403, 2), (403, 3), (429, 0)]

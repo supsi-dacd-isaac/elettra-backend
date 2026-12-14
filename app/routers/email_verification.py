@@ -32,12 +32,15 @@ class VerificationRoute(RecoveryRoute):
                 if request.method == 'POST' and request.url.path.endswith(('/context', '/confirm')) and response.status_code == 400:
                     # Avoid an account lookup, raw proof or session identity in the rejection signal.
                     await request.state.verification_audit.verification_rejected(request)
-                return response
             except (SQLAlchemyError, VerificationError) as exc:
                 conflict = isinstance(exc, IntegrityError) and getattr(exc.orig, 'sqlstate', None) == '23505'
                 error = service.error(400, 'invalid') if conflict else service.error(503, 'unavailable')
-                return JSONResponse({'detail': error.detail}, status_code=error.status_code,
+                response = JSONResponse({'detail': error.detail}, status_code=error.status_code,
                     headers={'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'})
+            remaining = getattr(request.state, 'email_change_remaining', None)
+            if remaining is not None:
+                response.headers['X-Email-Change-Attempts-Remaining'] = str(remaining)
+            return response
         return handle
 
 
@@ -176,14 +179,15 @@ async def resend(body: RecoveryRequest, request: Request, cfg=Depends(accepting)
 @router.post('/email-change/request', status_code=202)
 async def change_request(body: ChangeRequest, request: Request, user=Depends(get_current_user),
                          cfg=Depends(accepting), limits=Depends(limiter), db=Depends(get_async_session)):
-    await limits.enforce('resend', request, str(user.id))
+    await limits.admit_email_change(request, user.id)
     email = str(body.email).strip().casefold()
     await service.lock_email(db, email)
     user = await lock_user(db, user.id)
     if not verify_password(body.current_password.get_secret_value(), user.password_hash):
         raise service.error(403, 'reauthentication')
-    await limits.delivery(email)
     await service.request_link(db, cfg, email, body.language, purpose='email_change', role=None, subject=user)
+    # Charge the outbound quota only for a queued message, before it is committed.
+    await limits.delivery(email, maximum=service.EMAIL_CHANGE_ATTEMPTS)
     await db.commit()
     return {'status': 'accepted'}
 

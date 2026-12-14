@@ -109,6 +109,10 @@ The company and role are fixed by the invitation. For an address change, send
 `POST /auth/email-change/context` and `/auth/email-change/confirm`.
 After reauthentication and rate limiting, a change request for an address already
 assigned to any account returns HTTP 409 with code `email_verification_address_in_use`.
+Each authenticated account can submit four email-change attempts per rolling hour. Consecutive
+attempts are allowed. Password failures and occupied addresses count. After admission checks,
+`X-Email-Change-Attempts-Remaining` reports the remaining request budget. An exhausted
+budget returns 429 with `Retry-After`. Shared IP and mail delivery limits still apply.
 Confirmation revokes the account's sessions. A valid previous mailbox receives
 a notice. If a legacy login identifier has no valid mailbox syntax, the worker
 records the notice as discarded and the user retains access via the verified replacement.

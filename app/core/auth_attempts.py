@@ -114,6 +114,12 @@ class PostgresAuthAttemptStore:
 
     async def consume_limits(self, limits: tuple[AttemptLimit, ...], *, cleanup_batch_size: int = 64,
                              _rejected_dimension: list[str] | None = None) -> int:
+        retry, _ = await self.consume_limits_with_remaining(
+            limits, cleanup_batch_size=cleanup_batch_size, _rejected_dimension=_rejected_dimension)
+        return retry
+
+    async def consume_limits_with_remaining(self, limits: tuple[AttemptLimit, ...], *, cleanup_batch_size: int = 64,
+                                            _rejected_dimension: list[str] | None = None) -> tuple[int, int]:
         """Commit admitted attempts even if another dimension rejects the request.
 
         Every request locks IP, account, then pair, in a consistent order. A full
@@ -126,6 +132,7 @@ class PostgresAuthAttemptStore:
         if len({(item.namespace, item.dimension) for item in ordered}) != len(ordered):
             raise ValueError("Duplicate authentication counter dimensions")
         retry_after = 0
+        remaining = min((item.maximum for item in ordered), default=0)
         async with self.session_factory() as session:
             async with session.begin():
                 for item in ordered:
@@ -141,6 +148,7 @@ class PostgresAuthAttemptStore:
                         retry_after = max(1, math.ceil((release_at - now).total_seconds()))
                     else:
                         events.append(now)
+                    remaining = min(remaining, max(0, item.maximum - len(events)))
                     row.events = events
                     row.expires_at = max(events) + timedelta(seconds=item.window_seconds)
                     if retry_after:
@@ -148,7 +156,7 @@ class PostgresAuthAttemptStore:
                             _rejected_dimension.append(item.dimension)
                         break
                 await self._cleanup(session, cleanup_batch_size)
-        return retry_after
+        return retry_after, remaining
 
     async def record_login_failure(self, account: str, *, window_seconds: int = 600) -> int:
         if not 1 <= window_seconds <= 86400:

@@ -28,6 +28,9 @@ def error(status, code):
     return HTTPException(status, detail={'code': 'email_verification_' + code})
 
 
+EMAIL_CHANGE_ATTEMPTS = 4
+
+
 class VerificationLimiter:
     def __init__(self, store, registration=None, settings=None):
         self.store = store
@@ -55,8 +58,22 @@ class VerificationLimiter:
             limits.append(AttemptLimit('verification_attempts', 'account', 'global', self.settings.confirm_global_limit, 3600))
         await self.consume(limits)
 
-    async def delivery(self, email):
-        await self.consume([AttemptLimit('verification_delivery', 'account', email, 3, 3600),
+    async def admit_email_change(self, request, user_id):
+        policy = self.settings.request_limits
+        limits = (
+            AttemptLimit('verification_resend', 'ip', _client_address(request), policy.ip_limit, policy.window_seconds),
+            AttemptLimit('email_change', 'account', str(user_id), EMAIL_CHANGE_ATTEMPTS, 3600),
+        )
+        try:
+            retry, remaining = await asyncio.wait_for(self.store.consume_limits_with_remaining(limits), 5)
+        except (SQLAlchemyError, TimeoutError):
+            raise error(503, 'unavailable') from None
+        request.state.email_change_remaining = remaining
+        if retry:
+            raise HTTPException(429, 'Too many requests', headers={'Retry-After': str(retry)})
+
+    async def delivery(self, email, maximum=3):
+        await self.consume([AttemptLimit('verification_delivery', 'account', email, maximum, 3600),
                             AttemptLimit('verification_total', 'account', 'global', self.settings.request_global_limit, 3600)])
 
     async def consume(self, limits):

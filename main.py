@@ -567,6 +567,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["*"],
+    expose_headers=["X-Email-Change-Attempts-Remaining"],
 )
 app.add_middleware(
     MaxRequestSizeMiddleware,
