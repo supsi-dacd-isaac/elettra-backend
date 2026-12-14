@@ -30,6 +30,7 @@ os.environ["ELETTRA_TESTING"] = "1"
 # with monkeypatch.
 if os.getenv("ELETTRA_TEST_USE_DEPLOYMENT_ENV") != "1":
     for key in (
+        "ELETTRA_DEPLOYMENT_ENV",
         "GTFS_ELEVATION_PROFILES_BUCKET",
         "ELEVATION_PROFILES_RELEASE",
         "CONSUMPTION_MODEL_RELEASE",

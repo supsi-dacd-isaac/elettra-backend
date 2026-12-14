@@ -23,6 +23,11 @@ async def run(args):
     validate_recovery_secrets(settings)
     if not maintenance and not settings.password_recovery.enabled:
         raise RuntimeError('Password recovery is disabled')
+    if not maintenance:
+        from app.core.deployment import release_checks_enabled, validate_deployment_environment
+        if release_checks_enabled(settings.password_recovery.mode):
+            validate_deployment_environment("worker")
+        settings.password_recovery.validate_mail()
     url=make_url(raw)
     if url.drivername not in {'postgresql','postgresql+asyncpg'}:
         raise RuntimeError('Recovery services require PostgreSQL')

@@ -21,6 +21,7 @@ from app.core.supervision_schema import validate_supervision_schema
 from app.core.workspace_storage import validate_workspace_storage
 from app.core.workspaces import validate_account_transition, validate_workspace_policies
 from app.core.email_verification_config import validate_verification_api
+from app.core.deployment import check_release_settings, release_checks_enabled, validate_deployment_environment
 from app.core.password_recovery_config import validate_recovery_api
 from app.core.security_audit_config import validate_security_audit_configuration
 from app.services.security_audit import get_security_audit
@@ -420,10 +421,14 @@ logging.basicConfig(
 async def lifespan(app: FastAPI):
     """Application lifespan management"""
     # Startup
-    validate_runtime_secrets(settings)
-    validate_security_audit_configuration(settings)
-    validate_recovery_api(settings)
-    validate_verification_api(settings)
+    if release_checks_enabled(getattr(settings.turnstile, "mode", None)):
+        validate_deployment_environment("api")
+        check_release_settings("api", settings)
+    else:
+        validate_runtime_secrets(settings)
+        validate_security_audit_configuration(settings)
+        validate_recovery_api(settings)
+        validate_verification_api(settings)
     logger.info(f"🚌 {settings.app_name} v{settings.app_version} starting...")
     logger.info(f"Debug mode: {settings.debug}")
     logger.info(f"Database URL: {settings.database_url.split('@')[1] if '@' in settings.database_url else 'localhost'}")

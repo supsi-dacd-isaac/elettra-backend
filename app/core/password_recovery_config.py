@@ -3,6 +3,8 @@ import base64
 from typing import Literal
 from urllib.parse import urlsplit
 
+from app.core.deployment import EnvironmentMode
+
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from app.core.auth_counter_config import RequestLimitPolicy
 
@@ -84,7 +86,7 @@ class RecoveryMailSettings(BaseModel):
 class PasswordRecoverySettings(BaseModel):
     model_config = ConfigDict(extra='forbid', hide_input_in_errors=True)
     enabled: bool = False
-    mode: Literal['local', 'staging', 'production'] = 'production'
+    mode: EnvironmentMode = 'production'
     public_base_url: str = ''
     encryption_keys: dict[str, SecretStr] = Field(default_factory=dict, exclude=True, repr=False)
     binding_keys: dict[str, SecretStr] = Field(default_factory=dict, exclude=True, repr=False)
@@ -129,14 +131,24 @@ class PasswordRecoverySettings(BaseModel):
             raise ValueError('Configure the explicit public Elettra base URL')
         local = url.hostname in {'localhost', '127.0.0.1', '::1'}
         if self.mode == 'local':
-            if not local or url.scheme not in {'http', 'https'} or self.mail.transport != 'mailpit':
-                raise ValueError('Local recovery requires loopback frontend and Mailpit')
-            if self.mail.host not in {'mailpit', 'localhost', '127.0.0.1', '::1'} or self.mail.tls != 'none' or self.mail.username:
-                raise ValueError('Local Mailpit must not relay or use external credentials')
-        elif (url.scheme != 'https' or local or self.mail.transport != 'smtp' or self.mail.tls == 'none'
-              or self.mail.host in {'mailpit','localhost','127.0.0.1','::1'}):
-            raise ValueError('Non-local recovery requires HTTPS and certificate-verified SMTP TLS')
+            if not local or url.scheme not in {'http', 'https'}:
+                raise ValueError('Development recovery requires a loopback frontend')
+        elif url.scheme != 'https' or local:
+            raise ValueError('Non-local recovery requires a public HTTPS frontend')
+        # The API needs the public URL and token keys. Only mail services need
+        # transport settings, but always validate them when explicitly supplied.
+        if 'mail' in self.model_fields_set:
+            self.validate_mail()
         return self
+
+    def validate_mail(self):
+        if self.mode == 'local':
+            if (self.mail.transport != 'mailpit' or self.mail.host not in {'mailpit', 'localhost', '127.0.0.1', '::1'}
+                    or self.mail.tls != 'none' or self.mail.username):
+                raise ValueError('Development requires Mailpit without external credentials')
+        elif (self.mail.transport != 'smtp' or self.mail.tls == 'none'
+              or self.mail.host in {'mailpit', 'localhost', '127.0.0.1', '::1'}):
+            raise ValueError('Non-local recovery requires certificate-verified SMTP TLS')
 
 
 def validate_recovery_secrets(settings):

@@ -2,7 +2,8 @@
 
 from ipaddress import ip_address
 import re
-from typing import Literal
+
+from app.core.deployment import EnvironmentMode
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
@@ -18,7 +19,7 @@ TURNSTILE_TEST_SECRET_KEYS = frozenset({
 class TurnstileSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
-    mode: Literal["local", "staging", "production"] = "production"
+    mode: EnvironmentMode = "production"
     secret_key: SecretStr = Field(repr=False, min_length=32)
     allowed_hostnames: tuple[str, ...] = ()
     timeout_seconds: float = Field(default=5.0, gt=0, le=30, allow_inf_nan=False)

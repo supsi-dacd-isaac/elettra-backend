@@ -54,6 +54,7 @@ scripts/**
 !scripts/manage_supervisor.py
 !scripts/activate_session_auth.py
 !scripts/cleanup_supervision.py
+!scripts/check_release_config.py
 !scripts/password_recovery_worker.py
 !scripts/send_recovery_mail.py
 !db/

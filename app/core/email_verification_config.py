@@ -32,7 +32,10 @@ class EmailVerificationSettings(PasswordRecoverySettings):
     @model_validator(mode='after')
     def readiness(self):
         try:
-            return super().readiness()
+            super().readiness()
+            if self.enabled:
+                self.validate_mail()
+            return self
         except ValueError as error:
             raise ValueError(str(error).replace('Recovery', 'Verification').replace('recovery', 'verification')) from None
 
