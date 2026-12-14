@@ -190,3 +190,22 @@ async def test_invited_recipient_can_complete_during_request_pause(environment):
     account = await x.c.fetchrow("""SELECT u.role, w.agency_id, w.id FROM public.users u
         JOIN public.personal_workspaces w ON w.owner_user_id=u.id WHERE u.email=$1""", invitation['email'])
     assert account['role'] == 'viewer' and account['agency_id'] == x.agency and account['id'] != x.initial
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('authenticated,correct_password,expected', [
+    (False, True, 401), (True, False, 403), (True, True, 409),
+])
+async def test_email_change_conflict_requires_reauthentication(environment, authenticated, correct_password, expected):
+    from test_auth_sessions_pg import PASSWORD
+    x = environment
+    await x.c.execute('UPDATE public.users SET email=$1 WHERE id=$2', 'AlreadyUsed@example.com', x.other_user)
+    response = await x.client.post('/auth/email-change/request', headers=x.auth if authenticated else {},
+        json={'email':'alreadyused@example.com','current_password':PASSWORD if correct_password else 'wrong'})
+    assert response.status_code == expected
+    if expected == 409:
+        assert response.json()['detail'] == {'code':'email_verification_address_in_use'}
+    else:
+        assert 'address_in_use' not in response.text
+    assert await x.c.fetchval('SELECT count(*) FROM public.email_verification_jobs') == 0
+    assert await x.c.fetchval('SELECT count(*) FROM public.email_verification_requests') == 0

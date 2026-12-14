@@ -96,7 +96,10 @@ async def request_link(db, cfg, email, language, *, name=None, agency=None, role
     now = await db.scalar(select(func.clock_timestamp()))
     expires = now + timedelta(hours=24)
     intent = None
-    if not await matching_account_ids(db, email):
+    existing = await matching_account_ids(db, email)
+    if existing and purpose == 'email_change':
+        raise error(409, 'address_in_use')
+    if not existing:
         if resend:
             intent = await db.scalar(select(Requests).where(Requests.purpose == 'registration',
                 Requests.email_hash.in_(identities(email, cfg)), Requests.consumed_at.is_(None),

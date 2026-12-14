@@ -107,6 +107,8 @@ The company and role are fixed by the invitation. For an address change, send
 `email`, `current_password` and optional `language` to authenticated
 `POST /auth/email-change/request`, then send the proof in the body to
 `POST /auth/email-change/context` and `/auth/email-change/confirm`.
+After reauthentication and rate limiting, a change request for an address already
+assigned to any account returns HTTP 409 with code `email_verification_address_in_use`.
 Confirmation revokes the account's sessions. A valid previous mailbox receives
 a notice. If a legacy login identifier has no valid mailbox syntax, the worker
 records the notice as discarded and the user retains access via the verified replacement.
