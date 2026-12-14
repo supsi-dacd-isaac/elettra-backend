@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.11.0-rc.2] - 2026-12-14
+
+- Allow four authenticated email change attempts per account in a rolling hour. Return the remaining attempts and expose the retry delay to browsers on allowed origins.
+- Report an occupied address after verifying the current password. Queue a verification email only for an accepted request. Pair with frontend 1.6.0-rc.3.
+
 ## [1.11.0-rc.1] - 2026-12-14
 
 - Require verified CAPTCHA for registration and conditional login after repeated failures, with shared PostgreSQL request/failure counters and bounded provider handling.
