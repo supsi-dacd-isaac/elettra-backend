@@ -98,6 +98,9 @@ jobs:
               output.write(f"app_version={app_version}\n")
           PY
 
+      - name: Test host deployment checks
+        run: python -m unittest discover -s deploy
+
       - name: Initialize test database
         run: |
           psql -h 127.0.0.1 -U admin -d elettra -v ON_ERROR_STOP=1 \
@@ -402,7 +405,8 @@ jobs:
           if [ "$(bash .github/scripts/release-channel.sh "$GITHUB_REF")" = "prerelease" ]; then
             release_flags+=(--prerelease --latest=false)
           fi
-          gh release create "$GITHUB_REF_NAME" "${release_flags[@]}" \
+          tar -czf elettra-deploy.tar.gz -C deploy release.py release-pair.sh README.md
+          gh release create "$GITHUB_REF_NAME" elettra-deploy.tar.gz "${release_flags[@]}" \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --title "Elettra Backend ${GITHUB_REF_NAME}" \

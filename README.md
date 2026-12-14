@@ -115,6 +115,9 @@ strong `APP_SECRET_KEY`, an explicit database URL, restricted CORS origins, and
 least-privilege object-storage credentials. Use
 `docker-compose.external.yml` for the external production deployment model.
 
+For release images, use the [host deployment guide](deploy/README.md) to validate
+private frontend, API and worker settings before replacing containers.
+
 ## Run from source
 
 ```bash
