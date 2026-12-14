@@ -226,8 +226,13 @@ async def test_four_email_changes_in_one_hour(environment):
         response = await x.client.post(path, headers=x.auth, json=body)
         assert response.status_code == 202
         assert response.headers[count] == str(remaining)
-    response = await x.client.post(path, headers=x.auth, json={**body, 'email':'another@example.org'})
+    origin = get_cached_settings().allowed_origins[0]
+    response = await x.client.post(path, headers={**x.auth, 'Origin': origin},
+                                   json={**body, 'email':'another@example.org'})
     assert response.status_code == 429 and response.headers[count] == '0'
+    assert response.headers['Access-Control-Allow-Origin'] == origin
+    exposed = {name.strip().lower() for name in response.headers['Access-Control-Expose-Headers'].split(',')}
+    assert {'retry-after', count.lower()} <= exposed
     assert 0 < int(response.headers['Retry-After']) <= 3600
     assert await x.c.fetchval('SELECT count(*) FROM public.email_verification_jobs') == 4
     # Move only this account's four test attempts beyond the sliding window.

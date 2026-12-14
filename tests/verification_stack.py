@@ -1,4 +1,4 @@
-"""End-to-end signup with a real restricted API, worker, PostgreSQL and Mailpit."""
+"""End-to-end signup and email change with a restricted API, worker, PostgreSQL and Mailpit."""
 import asyncio
 import os
 from pathlib import Path
@@ -13,12 +13,15 @@ from starlette.staticfiles import StaticFiles
 from main import app
 from app.services.verification_worker import process_one
 from test_verification_accounts_pg import environment, active, database, lifecycle, mail_session
-from test_supervision_schema_pg import RUNTIME
+from test_supervision_schema_pg import ROOT, RUNTIME
 
 
 @pytest.mark.asyncio
 async def test_compiled_frontend_and_mail_delivery(environment):
     x = environment
+    for migration in ('025_workspace_elevation_outbox', '026_gtfs_trips_route_index',
+                      '027_workspace_removal', '028_workspace_removal_api'):
+        await x.c.execute((ROOT / 'db/migrations' / (migration + '.sql')).read_text())
     await x.c.execute(f'GRANT SELECT ON public.gtfs_routes TO {RUNTIME}')
     bundle = Path(os.environ['VERIFICATION_TEST_BUNDLE'])
     with socket.socket() as sock:
@@ -36,8 +39,10 @@ async def test_compiled_frontend_and_mail_delivery(environment):
         serving = asyncio.create_task(server.serve(sockets=[sock]))
         async def run_worker():
             async with mail_session(x.db,'worker') as (sessions,_):
-                while not await process_one(sessions,x.cfg):
-                    await asyncio.sleep(.2)
+                # The browser requests a signup link, then one email-change link.
+                for _ in range(2):
+                    while not await process_one(sessions, x.cfg):
+                        await asyncio.sleep(.2)
         worker = asyncio.create_task(run_worker())
         proc = None
         try:
@@ -47,6 +52,10 @@ async def test_compiled_frontend_and_mail_delivery(environment):
                     'test-support/verification-mail-smoke.mjs'), origin, str(x.agency), str(x.other_agency))
                 assert await proc.wait() == 0
                 await worker
+                assert await x.c.fetchval("""SELECT count(*) FROM public.email_verification_jobs
+                    WHERE purpose='email_change'""") == 1
+                assert await x.c.fetchval("""SELECT state FROM public.email_verification_jobs
+                    WHERE purpose='email_change'""") == 'sent'
                 assert await x.c.fetchval("""SELECT count(*) FROM public.personal_workspaces w JOIN public.users u
                     ON u.id=w.owner_user_id WHERE u.email='journey@example.com'""") == 2
                 assert await x.c.fetchval("""SELECT count(*) FROM public.audit_events e
