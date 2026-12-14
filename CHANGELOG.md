@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.11.0-rc.3] - 2026-12-14
+
+- Allow password recovery and email verification links to use an explicitly configured HTTP frontend URL in staging. Production requires HTTPS and rejects the staging exception.
+- Keep the existing SMTP TLS and Turnstile requirements. Pair with frontend 1.6.0-rc.3.
+
 ## [1.11.0-rc.2] - 2026-12-14
 
 - Allow four authenticated email change attempts per account in a rolling hour. Return the remaining attempts and expose the retry delay to browsers on allowed origins.
