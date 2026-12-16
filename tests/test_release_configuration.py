@@ -13,8 +13,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def check(env, role):
+    # The isolated image mounts the test interpreter's dependencies on PYTHONPATH.
     return subprocess.run([sys.executable, "-m", "scripts.check_release_config", role],
                           env={**env, "PATH": os.environ["PATH"],
+                               "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
                                "ELETTRA_CONFIG_FILE": str(ROOT / "config/elettra-config.image.yaml")},
                           cwd=ROOT, capture_output=True, text=True)
 

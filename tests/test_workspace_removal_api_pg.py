@@ -152,6 +152,29 @@ async def deliver_proof(x, purpose):
     return sender.call_args.args[1]['token']
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('first', ['recovery', 'email_change'])
+async def test_open_recovery_and_email_change_links_after_identity_update(removal_api, first):
+    x = removal_api
+    paths = {'recovery': '/auth/password-reset', 'email_change': '/auth/email-change'}
+    bodies = {}
+    for purpose, path in paths.items():
+        await enqueue_proof(x, purpose)
+        bodies[purpose] = {'token': await deliver_proof(x, purpose)}
+        opened = await x.client.post(path + '/context', json=bodies[purpose])
+        assert opened.status_code == 200
+
+    bodies['recovery'].update(new_password=NEW_PASSWORD, confirm_password=NEW_PASSWORD, language='it')
+    confirmed = await x.client.post(paths[first] + '/confirm', json=bodies[first])
+    assert confirmed.status_code == 200
+    other = 'email_change' if first == 'recovery' else 'recovery'
+    reopened = await x.client.post(paths[other] + '/context', json={'token': bodies[other]['token']})
+    assert reopened.status_code == 400
+    assert (await x.client.get('/auth/me', headers=x.auth)).status_code == 401
+    address = await x.c.fetchval('SELECT email FROM public.users WHERE id=$1', x.user)
+    assert address == (x.email if first == 'recovery' else 'updated@example.com')
+
+
 @pytest.mark.parametrize('purpose', ['recovery', 'email_change'])
 @pytest.mark.parametrize('deliver_before', [True, False])
 @pytest.mark.asyncio

@@ -12,13 +12,21 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from main import app
 from app.services.verification_worker import process_one
+from app.core.turnstile import TurnstileVerifier
+from app.core.turnstile_config import TurnstileSettings
+from app.routers import auth
+from test_support.captcha import CAPTCHA_TEST_SECRET
 from test_verification_accounts_pg import environment, active, database, lifecycle, mail_session
 from test_supervision_schema_pg import ROOT, RUNTIME
 
 
 @pytest.mark.asyncio
-async def test_compiled_frontend_and_mail_delivery(environment):
+async def test_compiled_frontend_and_mail_delivery(environment, monkeypatch):
     x = environment
+    if os.environ.get('VERIFICATION_LIVE_TURNSTILE') == '1':
+        verifier = TurnstileVerifier(TurnstileSettings(mode='local', secret_key=CAPTCHA_TEST_SECRET))
+        monkeypatch.setitem(app.dependency_overrides, auth.get_turnstile_verifier, lambda: verifier)
+        monkeypatch.delitem(app.dependency_overrides, auth.get_login_protection)
     for migration in ('025_workspace_elevation_outbox', '026_gtfs_trips_route_index',
                       '027_workspace_removal', '028_workspace_removal_api'):
         await x.c.execute((ROOT / 'db/migrations' / (migration + '.sql')).read_text())
@@ -39,8 +47,8 @@ async def test_compiled_frontend_and_mail_delivery(environment):
         serving = asyncio.create_task(server.serve(sockets=[sock]))
         async def run_worker():
             async with mail_session(x.db,'worker') as (sessions,_):
-                # The browser requests a signup link, then one email-change link.
-                for _ in range(2):
+                # Signup link, change link and confirmation notice to the previous address.
+                for _ in range(3):
                     while not await process_one(sessions, x.cfg):
                         await asyncio.sleep(.2)
         worker = asyncio.create_task(run_worker())
@@ -52,14 +60,13 @@ async def test_compiled_frontend_and_mail_delivery(environment):
                     'test-support/verification-mail-smoke.mjs'), origin, str(x.agency), str(x.other_agency))
                 assert await proc.wait() == 0
                 await worker
-                assert await x.c.fetchval("""SELECT count(*) FROM public.email_verification_jobs
-                    WHERE purpose='email_change'""") == 1
-                assert await x.c.fetchval("""SELECT state FROM public.email_verification_jobs
-                    WHERE purpose='email_change'""") == 'sent'
+                jobs = await x.c.fetch("""SELECT delivery_kind, state FROM public.email_verification_jobs
+                    WHERE purpose='email_change' ORDER BY delivery_kind""")
+                assert [tuple(row) for row in jobs] == [('email_changed_notice', 'sent'), ('verification_link', 'sent')]
                 assert await x.c.fetchval("""SELECT count(*) FROM public.personal_workspaces w JOIN public.users u
-                    ON u.id=w.owner_user_id WHERE u.email='journey@example.com'""") == 2
+                    ON u.id=w.owner_user_id WHERE u.email='journey+replacement@example.com'""") == 2
                 assert await x.c.fetchval("""SELECT count(*) FROM public.audit_events e
-                    JOIN public.users u ON u.id=e.owner_user_id WHERE u.email='journey@example.com'
+                    JOIN public.users u ON u.id=e.owner_user_id WHERE u.email='journey+replacement@example.com'
                     AND e.action='account.created' AND e.actor_kind='anonymous' AND e.resource_agency_id=$1""", x.agency) == 1
         finally:
             if proc and proc.returncode is None:
