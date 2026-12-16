@@ -6,9 +6,9 @@ from simulation.optimization_model import BusData, TripData, StationData, Optimi
 from simulation.infeasibility_diagnostics import diagnose_infeasible_cycle
 
 
-def bus(sid='a', energy=60):
+def bus(sid='a', energy=60, arrival=1080):
     return BusData(sid, sid, 100, 0, 100, 50, 2, 2, 2,
-                   [TripData(sid, 360, 1080, -1, energy, 0)], depot_station_idx=0)
+                   [TripData(sid, 360, arrival, -1, energy, 0)], depot_station_idx=0)
 
 
 @pytest.mark.asyncio
@@ -49,11 +49,15 @@ async def test_excess_battery_is_retained_as_diagnostic_not_verified_physical_de
 
 @pytest.mark.asyncio
 async def test_whole_depot_stay_plug_conflict_is_reported():
-    buses = [bus('a'), bus('b')]
+    # The conflict depends on overlapping depot stays. A short trip keeps the
+    # minute-by-minute daytime model small when both buses are verified.
+    buses = [bus('a', arrival=420), bus('b', arrival=420)]
     async def exact(packs):
         return buses, {}
     diagnostic = await diagnose_infeasible_cycle(buses, [StationData('depot','Depot',[500],1,100,100)],
         OptimizationConfig(mode='battery_only', min_soc=.2, daily_cycle=True), exact, time_budget_seconds=30)
+    assert diagnostic['status'] == 'available', diagnostic
+    assert diagnostic['forecast_verification']['status'] == 'verified'
     assert not any(r['code'] == 'depot_power' for r in diagnostic['reasons'])
     reason = next(r for r in diagnostic['reasons'] if r['code'] == 'depot_plugs')
     assert (reason['required_plugs'], reason['available_plugs']) == (2, 1)
