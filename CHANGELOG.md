@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.11.0] - 2026-12-16
+
+- Add session revocation, conditional login CAPTCHA, verified registration, password recovery and email changes with restricted mail workers.
+- Add personal company workspaces and supervisor monitoring. Apply the documented database migrations and provision the environment-specific settings before deployment. Pair with frontend 1.6.0.
+
 ## [1.11.0-rc.3] - 2026-12-14
 
 - Allow password recovery and email verification links to use an explicitly configured HTTP frontend URL in staging. Production requires HTTPS and rejects the staging exception.
