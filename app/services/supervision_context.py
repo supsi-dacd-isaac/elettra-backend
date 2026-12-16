@@ -23,8 +23,7 @@ def _uuid_marker(marker):
     return case((marker.op('~')(UUID_PATTERN), cast(marker, Uuid)), else_=cast(null(), Uuid))
 
 
-@lru_cache(maxsize=2)
-def _optimization_links(kind):
+def _optimization_links(kind, run_ids=None):
     """Expand saved UUID references once, then use indexed UUID joins.
 
     Avoid a run-by-run JSON containment join across every prediction/shift.
@@ -40,9 +39,51 @@ def _optimization_links(kind):
         valid = case((func.jsonb_typeof(column) == shape, column), else_=cast(literal(empty), JSONB))
         elements = (func.jsonb_each_text(valid).table_valued('key', 'value') if object_values else
                     func.jsonb_array_elements_text(valid).table_valued('value')).alias(f'{kind}_refs_{i}')
-        queries.append(select(OptimizationRuns.id.label('id'), _uuid_marker(elements.c.value).label('target'))
-                       .select_from(OptimizationRuns).join(elements, true()))
+        query = (select(OptimizationRuns.id.label('id'), _uuid_marker(elements.c.value).label('target'))
+                 .select_from(OptimizationRuns).join(elements, true()))
+        if run_ids is not None:
+            query = query.where(OptimizationRuns.id.in_(run_ids))
+        queries.append(query)
     return union_all(*queries).cte('optimization_' + kind + '_links')
+
+
+def _workspace_assignment(kind, model, run_ids):
+    resource_kind = {'bus-models':'model', 'buses':'bus', 'depots':'depot', 'shifts':'shift',
+                     'auxiliary-trips':'auxiliary_trip'}.get(kind, kind)
+    stamp = literal_column(f'public.{model.__tablename__}.personal_workspace_id', type_=Uuid)
+    link = WorkspaceResourceLinks
+    workspace = PersonalWorkspaces
+    assignment = (select(model.id.label('resource'), workspace.id.label('workspace'),
+                         workspace.owner_user_id.label('owner'), workspace.agency_id.label('agency'),
+                         GtfsAgencies.agency_name.label('name')).select_from(model)
+                  .outerjoin(link, and_(link.resource_kind == resource_kind, link.resource_id == model.id))
+                  .join(workspace, workspace.id == func.coalesce(stamp, link.workspace_id))
+                  .join(GtfsAgencies, GtfsAgencies.id == workspace.agency_id))
+    if run_ids is not None:
+        assignment = assignment.where(model.id.in_(run_ids))
+    return assignment.cte('assigned_' + kind.replace('-', '_'))
+
+
+def direct_run_agencies(kind, keys):
+    """Read snapshot, preserved or workspace agency. NULL requires legacy resolution."""
+    model = WORK_MODELS[kind]
+    provenance = SupervisionAgencyProvenance
+    query = keys.add_columns(model.status).outerjoin(
+        provenance, and_(provenance.resource_kind == kind, provenance.resource_id == model.id))
+    evidence = [(model.agency_id_at_creation, model.agency_name_at_creation, 'recorded'),
+                (provenance.agency_id, provenance.agency_name, 'preserved_before_global_scope')]
+    if workspace_mode():
+        link = WorkspaceResourceLinks
+        stamp = literal_column(f'public.{model.__tablename__}.personal_workspace_id', type_=Uuid)
+        query = (query.outerjoin(link, and_(link.resource_kind == kind, link.resource_id == model.id))
+                 .outerjoin(PersonalWorkspaces, PersonalWorkspaces.id == func.coalesce(stamp, link.workspace_id))
+                 .outerjoin(GtfsAgencies, GtfsAgencies.id == PersonalWorkspaces.agency_id))
+        evidence.append((GtfsAgencies.id, GtfsAgencies.agency_name, 'workspace'))
+    return query.add_columns(
+        func.coalesce(*(agency for agency, _, _ in evidence)).label('agency_id'),
+        case(*[(agency.is_not(None), name) for agency, name, _ in evidence]).label('agency_name'),
+        case(*[(agency.is_not(None), source) for agency, _, source in evidence]).label('agency_context_source'),
+    ).cte(kind + '_direct_agencies')
 
 
 def work_context(kind, *, include_provenance=True):
@@ -51,23 +92,24 @@ def work_context(kind, *, include_provenance=True):
 
 @lru_cache(maxsize=None)
 def _work_context(kind, include_provenance, with_workspaces):
+    return _build_work_context(kind, include_provenance, with_workspaces)
+
+
+def run_context(kind, run_ids):
+    return _build_work_context(kind, True, workspace_mode(), run_ids)
+
+
+def runs_owned_by(kind, user_id):
+    return _build_work_context(kind, False, workspace_mode(), filter_owner=user_id)
+
+
+def _build_work_context(kind, include_provenance, with_workspaces, run_ids=None, *, filter_owner=None):
     """One row per resource, with conservative consistent-evidence attribution."""
     model = WORK_MODELS[kind]
     uid_null = cast(null(), Uuid)
     assignment = None
     if with_workspaces and kind != 'gtfs-routes':
-        resource_kind = {'bus-models':'model', 'buses':'bus', 'depots':'depot', 'shifts':'shift',
-                         'auxiliary-trips':'auxiliary_trip'}.get(kind, kind)
-        stamp = literal_column(f'public.{model.__tablename__}.personal_workspace_id', type_=Uuid)
-        link = WorkspaceResourceLinks
-        workspace = PersonalWorkspaces
-        assignment = (select(model.id.label('resource'), workspace.id.label('workspace'),
-                             workspace.owner_user_id.label('owner'), workspace.agency_id.label('agency'),
-                             GtfsAgencies.agency_name.label('name')).select_from(model)
-                      .outerjoin(link, and_(link.resource_kind == resource_kind, link.resource_id == model.id))
-                      .join(workspace, workspace.id == func.coalesce(stamp, link.workspace_id))
-                      .join(GtfsAgencies, GtfsAgencies.id == workspace.agency_id)
-                      .cte('assigned_' + kind.replace('-', '_')))
+        assignment = _workspace_assignment(kind, model, run_ids)
     owners, agencies = [], []
     invalid = false()
     if hasattr(model, 'user_id'):
@@ -86,7 +128,8 @@ def _work_context(kind, include_provenance, with_workspaces):
                         .join(GtfsTrips, GtfsTrips.id == ShiftsStructures.trip_id).join(GtfsRoutes, GtfsRoutes.id == GtfsTrips.route_id))
         agencies.append(select(PredictionRuns.id, YearlyAnalysis.agency_id_at_creation).join(YearlyAnalysis, YearlyAnalysis.id == PredictionRuns.yearly_analysis_id))
     if kind == 'optimization':
-        predictions, shifts = _optimization_links('prediction'), _optimization_links('shift')
+        predictions = _optimization_links('prediction', run_ids)
+        shifts = _optimization_links('shift', run_ids)
         owners += [select(predictions.c.id, PredictionRuns.user_id).join(PredictionRuns, PredictionRuns.id == predictions.c.target),
                    select(predictions.c.id, BusesModels.user_id).select_from(predictions).join(PredictionRuns, PredictionRuns.id == predictions.c.target)
                    .join(BusesModels, BusesModels.id == PredictionRuns.bus_model_id),
@@ -140,9 +183,16 @@ def _work_context(kind, include_provenance, with_workspaces):
         owners.append(select(model.id.label('id'), uid_null.label('value')).where(false()))
     def normalized(query):
         columns = list(query.selected_columns)
+        if run_ids is not None:
+            query = query.where(columns[0].in_(run_ids))
         return query.with_only_columns(columns[0].label('id'), columns[1].label('value'), maintain_column_froms=True)
 
     evidence = union_all(*(normalized(query) for query in owners)).cte(kind.replace('-', '_') + '_owners')
+    if filter_owner is not None:
+        # NULL evidence carries no owner. At least one known owner must match
+        # and any different known owner excludes this run.
+        return (select(evidence.c.id).group_by(evidence.c.id)
+                .having(func.bool_and(evidence.c.value == filter_owner)).cte(kind + '_owned_runs'))
     owner_stats = select(evidence.c.id, func.count(func.distinct(evidence.c.value)).label('n'),
                          cast(func.min(cast(evidence.c.value, Text)), Uuid).label('owner'))
     owner_stats = owner_stats.group_by(evidence.c.id).cte(kind.replace('-', '_') + '_owner_stats')
@@ -211,6 +261,8 @@ def _work_context(kind, include_provenance, with_workspaces):
         query = query.outerjoin(provenance, and_(provenance.c.resource_kind == kind, provenance.c.resource_id == model.id))
     if kind == 'auxiliary-trips':
         query = query.where(GtfsTrips.status != 'gtfs')
+    if run_ids is not None:
+        query = query.where(model.id.in_(run_ids))
     return query.cte('ctx_' + kind.replace('-', '_'))
 
 

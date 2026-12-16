@@ -14,6 +14,7 @@ from app.schemas.supervision import (
     SessionSummary, SupervisionMeta, SupervisionPage, UserSummary, WorkSummary,
 )
 from app.services.supervision_context import WORK_MODELS, work_context
+from app.services.supervision_runs import run_page
 from app.services.supervision_privacy import event_metadata
 from app.services.supervision_labels import enrich_labels
 
@@ -97,6 +98,9 @@ class SupervisionReader:
     async def page(self, query, filters, order, mapper, sources, window):
         total = await self.db.scalar(select(func.count()).select_from(query.subquery()))
         rows = (await self.db.execute(query.order_by(*order).offset(filters.skip).limit(filters.limit))).mappings().all()
+        return await self.page_response(rows, total, filters, mapper, sources, window)
+
+    async def page_response(self, rows, total, filters, mapper, sources, window):
         items = [mapper(row) for row in rows]
         if items and isinstance(items[0], (SessionSummary, EventSummary, WorkSummary)):
             await enrich_labels(self.db, items)
@@ -188,6 +192,11 @@ class SupervisionReader:
             else:
                 warnings.append('invalid_duration')
         return WorkSummary(**data, integrity_warnings=warnings)
+
+    async def runs(self, filters):
+        window = self.window(filters)
+        rows, total = await run_page(self.db, filters, window)
+        return await self.page_response(rows, total, filters, self.work_dto, ['saved_work'], window)
 
     async def works(self, filters, kinds):
         dated = all(hasattr(WORK_MODELS[kind], 'created_at') for kind in kinds)

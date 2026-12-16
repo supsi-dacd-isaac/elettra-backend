@@ -102,7 +102,7 @@ async def event(event_id: UUID, reader: Reader, filters: Annotated[NoFilters, Qu
 
 @router.get('/runs', response_model=SupervisionPage[WorkSummary])
 async def runs(reader: Reader, filters: Annotated[RunFilters, Query()]):
-    return await reader.works(filters, ['prediction', 'optimization'])
+    return await reader.runs(filters)
 
 
 @router.get('/runs/{kind}/{run_id}', response_model=WorkDetail)

@@ -556,3 +556,46 @@ async def test_event_reference_to_history_outside_retention_has_no_active_link(s
         "VALUES('activity','supervision.detail_viewed','succeeded','system','audit_event',$1,'reference-outside-history') RETURNING id", old)
     body = (await get(x, f'/events/{event}')).json()
     assert body['references'] == [{'kind': 'events', 'id': str(old), 'available': False, 'detail_url': None}]
+
+
+@pytest.mark.asyncio
+async def test_run_pages_keep_tied_ids_and_filter_before_pagination(supervision):
+    x, d = supervision, supervision.data
+    stamp = datetime(2020, 1, 2, tzinfo=timezone.utc)
+    # IDs are unique per table. Both kinds may have the same timestamp AND UUID.
+    await x.c.execute('UPDATE public.prediction_runs SET created_at=$1 WHERE id=$2', stamp, d.pred)
+    ids = [d.pred, *(uuid4() for _ in range(22))]
+    await x.c.executemany("""INSERT INTO public.optimization_runs
+        (id,user_id,mode,input_params,status,agency_id_at_creation,agency_name_at_creation,created_at)
+        VALUES ($1,$2,'battery_only','{}','completed',$3,'Saved label',$4)""",
+        [(key, d.owner, d.agency if i % 2 else d.other_agency, stamp) for i, key in enumerate(ids)])
+    period = {'from': stamp.isoformat(), 'to': (stamp + timedelta(seconds=1)).isoformat()}
+    expected = sorted([(str(key), 'optimization') for key in ids] + [(str(d.pred), 'prediction')], reverse=True)
+    for offset in (0, 20, 24, 100):
+        response = await get(x, '/runs', skip=offset, limit=20, **period)
+        assert response.status_code == 200, response.text
+        page = response.json()
+        assert page['total'] == len(expected)
+        assert [(row['id'], row['kind']) for row in page['items']] == expected[offset:offset+20]
+    matching = sorted((str(key) for i, key in enumerate(ids) if i % 2), reverse=True)
+    response = await get(x, '/runs', agency_id=d.agency, kind='optimization', status='completed',
+                         agency_context_source='recorded', skip=3, **period)
+    assert response.status_code == 200, response.text
+    assert response.json()['total'] == len(matching)
+    assert [row['id'] for row in response.json()['items']] == matching[3:]
+    # The owner is the same in both tables, independent of the recorded agency.
+    owned = await get(x, '/runs', user_id=d.owner, agency_id=d.agency, skip=2, **period)
+    assert owned.status_code == 200, owned.text
+    matching_keys = [key for key in expected if key[1] == 'prediction' or key[0] in matching]
+    assert owned.json()['total'] == len(matching_keys)
+    assert [(row['id'], row['kind']) for row in owned.json()['items']] == matching_keys[2:]
+    # The optimization names one owner, but its saved shift belongs to another.
+    disputed = uuid4()
+    await x.c.execute("""INSERT INTO public.optimization_runs (id,user_id,mode,input_params,status,created_at)
+        VALUES ($1,$2,'battery_only',$3,'completed',$4)""",
+                      disputed, d.other, json.dumps({'shift_ids': [str(d.shift)]}), stamp)
+    for owner, count in [(d.owner, len(expected)), (d.other, 0)]:
+        response = await get(x, '/runs', user_id=owner, limit=50, **period)
+        assert response.status_code == 200, response.text
+        assert response.json()['total'] == count
+        assert str(disputed) not in [row['id'] for row in response.json()['items']]
