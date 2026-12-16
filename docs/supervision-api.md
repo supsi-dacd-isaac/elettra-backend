@@ -55,8 +55,10 @@ including historical agencies.
 
 Recorded agency snapshots take precedence and are never rewritten. Operator
 provenance follows with the explicit `preserved_before_global_scope` source and
-its captured metadata; it survives affiliation/agency changes. Otherwise legacy
-attribution uses current owners, private parents, GTFS links and saved run
+its captured metadata. It survives affiliation and agency changes. When personal
+workspaces are enabled, a saved or migrated workspace assignment supplies the
+agency next and is labelled `workspace`. The run list and overview use this
+same order. For remaining records, legacy attribution uses current owners, private parents, GTFS links and saved run
 references. Consistent evidence is labelled `derived_current`; missing or
 conflicting evidence yields `unknown` and integrity warnings. Invalid UUID
 markers and malformed reference JSON stay inspectable without repair or unsafe

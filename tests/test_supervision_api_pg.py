@@ -241,6 +241,7 @@ async def test_overview_distinguishes_active_people_logins_submissions_and_physi
     response = await get(x, '/overview', agency_id=d.agency, **{'from': (now-timedelta(days=1)).isoformat(), 'to': (now+timedelta(minutes=1)).isoformat()})
     assert response.status_code == 200, response.text
     body = response.json()
+    assert body['attribution_bases']['saved_work'] == 'recorded_then_preserved_then_workspace_then_consistently_derived_agency'
     assert body['active_users_last_15_minutes'] == 1
     assert body['login_successes'] == 1 and body['simulation_submissions'] == 1
     assert body['prediction_runs'] == {'total': 2, 'pending': 1, 'running': 0, 'completed': 1, 'failed': 0, 'other': 0}
@@ -248,6 +249,30 @@ async def test_overview_distinguishes_active_people_logins_submissions_and_physi
     historical = await get(x, '/overview', agency_id=d.agency, **{'from': (now-timedelta(days=2)).isoformat(), 'to': (now-timedelta(days=1)).isoformat()})
     assert historical.json()['active_users_last_15_minutes'] == 1
     assert historical.json()['login_successes'] == 0 and historical.json()['prediction_runs']['total'] == 0
+
+
+@pytest.mark.asyncio
+async def test_overview_counts_mixed_attribution_at_period_boundaries(supervision, monkeypatch):
+    from app.services import supervision_runs
+    x, d = supervision, supervision.data
+    # Force multiple legacy batches and keep a directly recorded run in the same group.
+    monkeypatch.setattr(supervision_runs, 'CONTEXT_BATCH_SIZE', 1)
+    start = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    end = start + timedelta(days=1)
+    for instant, agency in [(start, d.agency), (start, None), (start, None),
+                            (end, None), (start - timedelta(seconds=1), d.agency)]:
+        await x.c.execute("""INSERT INTO public.prediction_runs
+            (id, user_id, shift_id, bus_model_id, model_name, external_temp_celsius,
+             status, agency_id_at_creation, agency_name_at_creation, created_at)
+            VALUES ($1,$2,$3,$4,'historical',20,'completed',$5,$6,$7)""",
+                          uuid4(), d.owner, d.shift, d.model, agency, 'Agency A' if agency else None, instant)
+    period = {'from': start.isoformat(), 'to': end.isoformat()}
+    for filters, expected in [({}, 3), ({'agency_id': d.agency}, 3), ({'agency_id': d.other_agency}, 0)]:
+        response = await get(x, '/overview', **filters, **period)
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert result['prediction_runs']['total'] == result['prediction_runs']['completed'] == expected
+        assert sum(row['prediction_runs'] for row in result['agency_distribution']) == expected
 
 
 @pytest.mark.asyncio

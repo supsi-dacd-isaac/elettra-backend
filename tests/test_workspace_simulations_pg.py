@@ -11,6 +11,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.core.workspaces import SCOPED_TABLES, WorkspaceContext, bind_job_workspace, bind_workspace
 from app.models import OptimizationRuns, PredictionRuns
 from app.services import prediction, simulation_recovery, supervision_context
+from app.schemas.supervision import RunFilters
+from app.services.supervision_runs import run_page, run_status_counts
 from app.services.supervision_privacy import event_metadata
 from app.services.work_audit import WorkActor, WorkAuditAsyncSession, WorkAuditSession
 from test_workspace_api_pg import BASE, RUNTIME, active, database, lifecycle
@@ -214,3 +216,10 @@ async def test_mapped_prediction_retains_its_result_and_worker_identity(active):
         assert db.info['personal_workspace'].id == x.initial
         assert (await db.get(PredictionRuns, run)).id == run
     assert await c.fetchval('SELECT personal_workspace_id FROM public.prediction_runs WHERE id=$1', run) is None
+    async with x.db.admin_sessions() as db:
+        filters = RunFilters(kind='prediction', agency_id=x.agency, agency_context_source='workspace')
+        rows, total = await run_page(db, filters, (None, None))
+        assert total == 1 and [row['id'] for row in rows] == [run]
+        assert rows[0]['agency_context_source'] == 'workspace'
+        counts = await run_status_counts(db, 'prediction', (None, None), x.agency)
+        assert [(agency, status, n) for agency, _, status, n in counts] == [(x.agency, 'completed', 1)]

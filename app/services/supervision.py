@@ -14,7 +14,7 @@ from app.schemas.supervision import (
     SessionSummary, SupervisionMeta, SupervisionPage, UserSummary, WorkSummary,
 )
 from app.services.supervision_context import WORK_MODELS, work_context
-from app.services.supervision_runs import run_page
+from app.services.supervision_runs import run_page, run_status_counts
 from app.services.supervision_privacy import event_metadata
 from app.services.supervision_labels import enrich_labels
 
@@ -263,15 +263,12 @@ class SupervisionReader:
                 add(agency, name, field, count, context_scope)
         statuses = {}
         for kind in ('prediction', 'optimization'):
-            context = work_context(kind)
-            query = self.dates(select(context.c.agency_id, func.max(context.c.agency_name), context.c.status, func.count()), context.c.created_at, window).group_by(
-                context.c.agency_id, context.c.status)
             statuses[kind] = dict(total=0, pending=0, running=0, completed=0, failed=0, other=0)
-            for agency, name, status, count in await self.db.execute(query):
-                if filters.agency_id is None or agency == filters.agency_id:
-                    key = status if status in statuses[kind] and status != 'total' else 'other'
-                    statuses[kind][key] += count
-                    statuses[kind]['total'] += count
+            counts = await run_status_counts(self.db, kind, window, filters.agency_id)
+            for agency, name, status, count in counts:
+                key = status if status in statuses[kind] and status != 'total' else 'other'
+                statuses[kind][key] += count
+                statuses[kind]['total'] += count
                 add(agency, name, kind + '_runs', count)
         security = self.dates(select(func.count()).select_from(AuditEvents).where(self.retained_events(), AuditEvents.category == 'security',
             AuditEvents.outcome.in_(('failed','denied'))), AuditEvents.occurred_at, window)
@@ -283,7 +280,7 @@ class SupervisionReader:
                         login_successes=sum(i.login_successes for i in items), simulation_submissions=sum(i.simulation_submissions for i in items),
                         security_rejections=await self.db.scalar(security), prediction_runs=statuses['prediction'], optimization_runs=statuses['optimization'],
                         agency_distribution=items, attribution_bases={'active_users': 'current_affiliation', 'logins': 'login_time_agency',
-                                                                      'saved_work': 'recorded_then_preserved_then_consistently_derived_agency'},
+                                                                      'saved_work': 'recorded_then_preserved_then_workspace_then_consistently_derived_agency'},
                         meta=self.meta(['logins', 'submissions', 'security_rejections', 'sessions', 'saved_work'], window))
 
     async def detail_audit(self, section, resource_type, resource_id, *, owner=None, agency=None, agency_name=None):

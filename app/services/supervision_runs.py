@@ -1,5 +1,8 @@
 """Count and page global run identities before fetching display details."""
-from sqlalchemy import false, func, literal, or_, select, union_all
+from collections import Counter
+
+from sqlalchemy import BigInteger, Text, Uuid, column, false, func, literal, or_, select, union_all
+from sqlalchemy.dialects.postgresql import JSONB
 
 from app.services.supervision_context import WORK_MODELS, direct_run_agencies, run_context, runs_owned_by
 
@@ -15,6 +18,42 @@ def run_keys(kind, window):
     if start is not None:
         keys = keys.where(model.created_at >= start, model.created_at < end)
     return keys
+
+
+def _count_by_status(source, agency_id):
+    query = select(source.c.agency_id, func.max(source.c.agency_name).label('agency_name'),
+                   source.c.status, func.count().label('n'))
+    if agency_id is not None:
+        query = query.where(source.c.agency_id == agency_id)
+    return query.group_by(source.c.agency_id, source.c.status)
+
+
+async def run_status_counts(db, kind, window, agency_id):
+    """Group directly attributed runs in SQL. Resolve historical exceptions in batches."""
+    direct = direct_run_agencies(kind, run_keys(kind, window))
+    counts = _count_by_status(direct, agency_id).where(direct.c.agency_id.is_not(None))
+    unresolved = select(direct.c.id).where(direct.c.agency_id.is_(None))
+    historical = Counter()
+    cursor = await db.stream_scalars(unresolved)
+    try:
+        async for ids in cursor.partitions(CONTEXT_BATCH_SIZE):
+            legacy = run_context(kind, ids)
+            for agency, name, status, count in await db.execute(_count_by_status(legacy, agency_id)):
+                historical[agency, name, status] += count
+    finally:
+        await cursor.close()
+    if historical:
+        # Combine batch aggregates under the same PostgreSQL collation as the
+        # direct groups, including NULL names and former names of an agency.
+        data = [dict(agency_id=str(agency) if agency else None, agency_name=name, status=status, n=count)
+                for (agency, name, status), count in historical.items()]
+        records = func.jsonb_to_recordset(literal(data, type_=JSONB)).table_valued(
+            column('agency_id', Uuid), column('agency_name', Text), column('status', Text),
+            column('n', BigInteger)).render_derived(with_types=True)
+        groups = union_all(counts, select(records)).subquery()
+        counts = select(groups.c.agency_id, func.max(groups.c.agency_name), groups.c.status,
+                        func.sum(groups.c.n).cast(BigInteger)).group_by(groups.c.agency_id, groups.c.status)
+    return await db.execute(counts)
 
 
 def _candidates(kind, filters, window):
