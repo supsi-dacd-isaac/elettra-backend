@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.11.1-rc.1] - 2026-12-16
+
+- Page supervisor simulation results before loading their details and aggregate the overview within the selected period, preserving historical attribution and exact totals.
+- Include the authentication and account lifecycle regression tests and local test tools.
+
 ## [1.11.0] - 2026-12-16
 
 - Add session revocation, conditional login CAPTCHA, verified registration, password recovery and email changes with restricted mail workers.
