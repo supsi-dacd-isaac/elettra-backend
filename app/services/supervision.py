@@ -8,7 +8,8 @@ from sqlalchemy import and_, case, func, or_, select, text, union_all
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.supervision_definitions import AUDIT_ACTIONS
-from app.models import AuditEvents, AuthSessions, GtfsAgencies, GtfsTrips, SupervisionState, Users
+from app.core.workspaces import workspace_mode
+from app.models import AuditEvents, AuthSessions, GtfsAgencies, GtfsTrips, PersonalWorkspaces, SupervisionState, Users
 from app.schemas.supervision import (
     AgencyDistribution, AgencyListItem, Coverage, EventSummary, Overview,
     SessionSummary, SupervisionMeta, SupervisionPage, UserSummary, WorkSummary,
@@ -250,6 +251,10 @@ class SupervisionReader:
                        select(func.count()).where(Users.company_id == GtfsAgencies.id).scalar_subquery().label('current_user_count'))
         if filters.agency_id:
             query = query.where(GtfsAgencies.id == filters.agency_id)
+        if filters.user_id is not None:
+            workspace_agencies = select(PersonalWorkspaces.agency_id).where(PersonalWorkspaces.owner_user_id == filters.user_id)
+            # Legacy deployments have no personal workspace directory.
+            query = query.where(GtfsAgencies.id.in_(workspace_agencies) if workspace_mode() else False)
         query = self.search(query, filters, GtfsAgencies.agency_name)
         return await self.page(query, filters, [GtfsAgencies.id.desc()], lambda row: AgencyListItem(**row),
                                ['saved_work'], window)

@@ -50,6 +50,10 @@ class IdentityFilters(PageFilters):
         return value
 
 
+class AgencyFilters(IdentityFilters):
+    user_id: UUID | None = None
+
+
 class SessionFilters(PageFilters):
     user_id: UUID | None = None
     agency_id: UUID | None = None

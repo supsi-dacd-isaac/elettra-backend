@@ -2,9 +2,11 @@
 
 import pytest
 
+from app.core.config import get_cached_settings
 from app.services.supervision import SupervisionReader
 from test_supervision_api_pg import supervision, database, lifecycle, get  # noqa: F401
 from test_auth_sessions_pg import login, headers
+from test_supervision_schema_pg import ROOT, RUNTIME
 
 
 @pytest.mark.asyncio
@@ -92,3 +94,24 @@ async def test_single_agency_overview_counts_match_saved_lists_outside_activity_
             response = await get(x, path, agency_id=agency)
         assert response.status_code == 200, response.text
         assert counts[kind] == response.json()['total']
+
+
+@pytest.mark.asyncio
+async def test_agency_directory_filters_all_and_only_selected_users_workspaces(supervision, monkeypatch):
+    x = supervision
+    legacy = await get(x, '/agencies', user_id=x.data.owner)
+    assert legacy.status_code == 200 and legacy.json()['total'] == 0
+    for name in ('017_password_recovery', '018_email_verification', '019_personal_workspaces'):
+        await x.c.execute((ROOT / 'db/migrations' / f'{name}.sql').read_text())
+    monkeypatch.setattr(get_cached_settings(), 'personal_workspaces_enabled', True)
+    await x.c.execute(f'GRANT elettra_workspace_api TO {RUNTIME}')
+    await x.c.executemany('INSERT INTO public.personal_workspaces(owner_user_id,agency_id) VALUES($1,$2)',
+                          [(x.data.owner, x.data.agency), (x.data.owner, x.data.other_agency), (x.data.other, x.agency)])
+    response = await get(x, '/agencies', user_id=x.data.owner)
+    assert response.status_code == 200, response.text
+    assert response.json()['total'] == 2
+    assert {item['id'] for item in response.json()['items']} == {str(x.data.agency), str(x.data.other_agency)}
+    searched = await get(x, '/agencies', user_id=x.data.owner, q='Agency B')
+    assert [item['id'] for item in searched.json()['items']] == [str(x.data.other_agency)]
+    empty = await get(x, '/agencies', user_id=x.user)
+    assert empty.json()['total'] == 0

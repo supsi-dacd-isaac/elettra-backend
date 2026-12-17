@@ -20,6 +20,8 @@ returns only `{schema_version: 1, items: [{id, name}]}` for all current agencies
 ordered by name and ID. It accepts no filters and does not initialize the
 historical reader or calculate users, saved-work counts or coverage. The
 paginated `/agencies` endpoint returns agency identity, timezone and current user count.
+Its optional `user_id` filter selects agencies where that user owns a personal workspace.
+It can be combined with the agency name search and pagination.
 `GET /overview?agency_id=…` returns `current_work_counts` for that agency across all saved records.
 These inventory totals are independent of the selected activity period. The global overview returns null for this field.
 Responses retain `private, no-store`; the frontend may keep this static
