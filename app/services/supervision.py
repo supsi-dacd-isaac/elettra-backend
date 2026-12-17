@@ -252,6 +252,8 @@ class SupervisionReader:
             query = query.where(GtfsAgencies.id == filters.agency_id)
         query = self.search(query, filters, GtfsAgencies.agency_name)
         page = await self.page(query, filters, [GtfsAgencies.id.desc()], lambda r: dict(r), ['saved_work'], window)
+        if not page.items or not filters.include_work_counts:
+            return page
         counts = {row['id']: {} for row in page.items}
         for kind in WORK_MODELS:
             context = work_context(kind)

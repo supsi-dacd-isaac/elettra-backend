@@ -50,6 +50,10 @@ class IdentityFilters(PageFilters):
         return value
 
 
+class AgencyFilters(IdentityFilters):
+    include_work_counts: bool = True
+
+
 class SessionFilters(PageFilters):
     user_id: UUID | None = None
     agency_id: UUID | None = None
@@ -172,11 +176,14 @@ class AgencyOptions(BaseModel):
     items: list[AgencyOption]
 
 
-class AgencySummary(BaseModel):
+class AgencyListItem(BaseModel):
     id: UUID
     name: str
     timezone: str
     current_user_count: int
+
+
+class AgencySummary(AgencyListItem):
     current_work_counts: dict[str, int]
 
 

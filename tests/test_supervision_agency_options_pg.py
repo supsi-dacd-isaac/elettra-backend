@@ -42,3 +42,32 @@ async def test_agency_options_requires_a_valid_session(supervision):
     assert (await x.client.get('/api/v1/supervision/agency-options')).status_code == 401
     await x.c.execute('UPDATE public.auth_sessions SET ended_at=clock_timestamp(),end_reason=\'logout\' WHERE user_id=$1', x.user)
     assert (await get(x, '/agency-options')).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_paginated_directory_preserves_statistics_only_when_requested(supervision, monkeypatch):
+    from app.services import supervision as service
+    x = supervision
+    await x.c.execute("""INSERT INTO public.gtfs_agencies(gtfs_agency_id,agency_name,agency_url,agency_timezone)
+        SELECT 'page-' || n, 'Page ' || n, 'https://example.invalid', 'Europe/Rome'
+        FROM generate_series(1,22) AS n""")
+    full = await get(x, '/agencies', q='Agency A')
+    assert full.status_code == 200, full.text
+    [agency] = full.json()['items']
+    assert agency['current_work_counts']['optimization'] > 0
+
+    def forbid_aggregates(*args):
+        pytest.fail('Directory and empty pages must skip work attribution')
+    monkeypatch.setattr(service, 'work_context', forbid_aggregates)
+    compact = await get(x, '/agencies', q='Agency A', include_work_counts='false')
+    assert compact.json()['items'] == [{k: v for k, v in agency.items() if k != 'current_work_counts'}]
+    seen = []
+    for offset in (0, 20):
+        response = await get(x, '/agencies', q='Page ', include_work_counts='false', skip=offset)
+        assert response.status_code == 200
+        assert response.json()['total'] == 22
+        seen.extend(item['id'] for item in response.json()['items'])
+    assert len(set(seen)) == len(seen) == 22
+    for filters in ({}, {'include_work_counts': 'false'}):
+        response = await get(x, '/agencies', q='absent-agency', **filters)
+        assert response.json()['items'] == [] and response.json()['total'] == 0

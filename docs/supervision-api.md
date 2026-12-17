@@ -19,7 +19,8 @@ directory. It requires the same current supervisor role and valid session, but
 returns only `{schema_version: 1, items: [{id, name}]}` for all current agencies,
 ordered by name and ID. It accepts no filters and does not initialize the
 historical reader or calculate users, saved-work counts or coverage. The
-existing `/agencies` dashboard endpoint keeps its pagination and statistics.
+paginated `/agencies` endpoint includes work statistics by default. The dashboard requests
+`include_work_counts=false` to fetch the agency identity, timezone and current user count only.
 Responses retain `private, no-store`; the frontend may keep this static
 directory in memory for the current session. No SQL migration, data rewrite,
 new grants or database cache table is required.
