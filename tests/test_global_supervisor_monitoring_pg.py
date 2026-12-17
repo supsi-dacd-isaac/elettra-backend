@@ -145,8 +145,9 @@ async def test_all_preserved_resources_keep_agency_filters_details_and_raw_paylo
     assert recorded['agency_context_source'] == 'recorded' and recorded['agency_provenance'] is None
     assert (await get(x, '/users', agency_id=d.agency)).json()['total'] == 0
     agency = (await get(x, '/agencies', agency_id=d.agency)).json()['items'][0]
-    assert agency['current_user_count'] == 0 and agency['current_work_counts']['prediction'] == 2
+    assert agency['current_user_count'] == 0 and 'current_work_counts' not in agency
     overview = (await get(x, '/overview', agency_id=d.agency)).json()
+    assert overview['current_work_counts']['prediction'] == 2
     assert overview['prediction_runs']['total'] == 2 and overview['optimization_runs']['total'] == 1
     assert CANARY not in json.dumps(recorded)
 

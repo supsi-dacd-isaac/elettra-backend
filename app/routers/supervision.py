@@ -13,7 +13,7 @@ from app.core.config import get_cached_settings
 from app.database import AsyncSessionLocal, get_async_session
 from app.models import GtfsAgencies
 from app.schemas.supervision import (
-    AgencyFilters, AgencyListItem, AgencyOptions, AgencySummary, EventDetail, EventFilters, EventSummary, IdentityFilters, NoFilters, Overview,
+    AgencyListItem, AgencyOptions, EventDetail, EventFilters, EventSummary, IdentityFilters, NoFilters, Overview,
     OverviewFilters, ResourceKind, RunFilters, RunKind, SessionFilters, SessionSummary,
     SupervisionPage, UserDetail, UserSummary, WorkDetail, WorkFilters, WorkSummary,
 )
@@ -70,8 +70,8 @@ async def overview(reader: Reader, filters: Annotated[OverviewFilters, Query()])
     return await reader.overview(filters)
 
 
-@router.get('/agencies', response_model=SupervisionPage[AgencySummary | AgencyListItem])
-async def agencies(reader: Reader, filters: Annotated[AgencyFilters, Query()]):
+@router.get('/agencies', response_model=SupervisionPage[AgencyListItem])
+async def agencies(reader: Reader, filters: Annotated[IdentityFilters, Query()]):
     return await reader.agencies(filters)
 
 

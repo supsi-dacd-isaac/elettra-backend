@@ -327,7 +327,7 @@ filters are unchanged. The frontend uses these dedicated routes for inspection.
 | Method and suffix | Response/purpose |
 | --- | --- |
 | `GET /overview` | Distinct active users, logins, physical runs by kind/status, agency distribution, coverage |
-| `GET /agencies` | Paginated agency identities and current user/work counts |
+| `GET /agencies` | Paginated agency identities and current user counts. Saved-work totals are available in the overview for one selected agency. |
 | `GET /users` | Current identity, affiliation, role, last successful login, last seen and valid-session count |
 | `GET /users/{user_id}` | User summary; links/filters for sessions, events and saved work |
 | `GET /sessions` | Paginated session summaries, optionally filtered by user; no tokens or pseudonyms |

@@ -4,7 +4,7 @@ from collections import Counter
 from sqlalchemy import BigInteger, Text, Uuid, column, false, func, literal, or_, select, union_all
 from sqlalchemy.dialects.postgresql import JSONB
 
-from app.services.supervision_context import WORK_MODELS, direct_run_agencies, context_for_ids, runs_owned_by
+from app.services.supervision_context import WORK_MODELS, direct_work_agencies, context_for_ids, runs_owned_by
 
 
 # Keep evidence joins and optimization JSON expansion bounded on long histories.
@@ -30,7 +30,7 @@ def _count_by_status(source, agency_id):
 
 async def run_status_counts(db, kind, window, agency_id):
     """Group directly attributed runs in SQL. Resolve historical exceptions in batches."""
-    direct = direct_run_agencies(kind, run_keys(kind, window))
+    direct = direct_work_agencies(kind, run_keys(kind, window).add_columns(WORK_MODELS[kind].status))
     counts = _count_by_status(direct, agency_id).where(direct.c.agency_id.is_not(None))
     unresolved = select(direct.c.id).where(direct.c.agency_id.is_(None))
     historical = Counter()
@@ -70,7 +70,7 @@ def _candidates(kind, filters, window):
     if filters.agency_id is None and filters.agency_context_source is None:
         return keys.add_columns(literal(filters.user_id is not None).label('needs_context'))
 
-    direct = direct_run_agencies(kind, keys)
+    direct = direct_work_agencies(kind, keys)
     legacy = direct.c.agency_id.is_(None)
     source = filters.agency_context_source
     if source in ('workspace', 'recorded', 'preserved_before_global_scope'):

@@ -45,29 +45,50 @@ async def test_agency_options_requires_a_valid_session(supervision):
 
 
 @pytest.mark.asyncio
-async def test_paginated_directory_preserves_statistics_only_when_requested(supervision, monkeypatch):
-    from app.services import supervision as service
+async def test_agency_directory_never_computes_work_statistics(supervision, monkeypatch):
     x = supervision
     await x.c.execute("""INSERT INTO public.gtfs_agencies(gtfs_agency_id,agency_name,agency_url,agency_timezone)
         SELECT 'page-' || n, 'Page ' || n, 'https://example.invalid', 'Europe/Rome'
         FROM generate_series(1,22) AS n""")
-    full = await get(x, '/agencies', q='Agency A')
-    assert full.status_code == 200, full.text
-    [agency] = full.json()['items']
-    assert agency['current_work_counts']['optimization'] > 0
-
-    def forbid_aggregates(*args):
-        pytest.fail('Directory and empty pages must skip work attribution')
-    monkeypatch.setattr(service, 'work_context', forbid_aggregates)
-    compact = await get(x, '/agencies', q='Agency A', include_work_counts='false')
-    assert compact.json()['items'] == [{k: v for k, v in agency.items() if k != 'current_work_counts'}]
+    async def forbid_aggregates(*args):
+        pytest.fail('Listing agencies must never compute work statistics')
+    monkeypatch.setattr(SupervisionReader, 'agency_work_count', forbid_aggregates)
+    response = await get(x, '/agencies', q='Agency A')
+    assert response.status_code == 200, response.text
+    [agency] = response.json()['items']
+    assert set(agency) == {'id', 'name', 'timezone', 'current_user_count'}
+    for value in ('true', 'false'):
+        assert (await get(x, '/agencies', include_work_counts=value)).status_code == 422
+    overview = await get(x, '/overview')
+    assert overview.status_code == 200 and overview.json()['current_work_counts'] is None
     seen = []
     for offset in (0, 20):
-        response = await get(x, '/agencies', q='Page ', include_work_counts='false', skip=offset)
+        response = await get(x, '/agencies', q='Page ', skip=offset)
         assert response.status_code == 200
         assert response.json()['total'] == 22
         seen.extend(item['id'] for item in response.json()['items'])
     assert len(set(seen)) == len(seen) == 22
-    for filters in ({}, {'include_work_counts': 'false'}):
-        response = await get(x, '/agencies', q='absent-agency', **filters)
-        assert response.json()['items'] == [] and response.json()['total'] == 0
+    empty = await get(x, '/agencies', q='absent-agency')
+    assert empty.json()['items'] == [] and empty.json()['total'] == 0
+
+
+@pytest.mark.asyncio
+async def test_single_agency_overview_counts_match_saved_lists_outside_activity_window(supervision):
+    from app.services.supervision_context import WORK_MODELS
+    x = supervision
+    agency = x.data.agency
+    window = {'from': '2020-01-01T00:00:00Z', 'to': '2020-01-02T00:00:00Z'}
+    overview = await get(x, '/overview', agency_id=agency, **window)
+    assert overview.status_code == 200, overview.text
+    counts = overview.json()['current_work_counts']
+    assert overview.json()['prediction_runs']['total'] == 0
+    assert counts['prediction'] > 0
+    assert set(counts) == set(WORK_MODELS)
+    for kind in WORK_MODELS:
+        if kind in ('prediction', 'optimization'):
+            response = await get(x, '/runs', kind=kind, agency_id=agency)
+        else:
+            path = '/analyses' if kind == 'analysis' else '/resources/' + kind
+            response = await get(x, path, agency_id=agency)
+        assert response.status_code == 200, response.text
+        assert counts[kind] == response.json()['total']

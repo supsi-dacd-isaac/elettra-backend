@@ -50,10 +50,6 @@ class IdentityFilters(PageFilters):
         return value
 
 
-class AgencyFilters(IdentityFilters):
-    include_work_counts: bool = True
-
-
 class SessionFilters(PageFilters):
     user_id: UUID | None = None
     agency_id: UUID | None = None
@@ -181,10 +177,6 @@ class AgencyListItem(BaseModel):
     name: str
     timezone: str
     current_user_count: int
-
-
-class AgencySummary(AgencyListItem):
-    current_work_counts: dict[str, int]
 
 
 class SessionSummary(BaseModel):
@@ -322,6 +314,7 @@ class Overview(BaseModel):
     security_rejections: int
     prediction_runs: dict[str, int]
     optimization_runs: dict[str, int]
+    current_work_counts: dict[WorkKind, int] | None = None
     agency_distribution: list[AgencyDistribution]
     attribution_bases: dict[str, str]
     meta: SupervisionMeta

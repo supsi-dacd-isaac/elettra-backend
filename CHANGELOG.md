@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Move `current_work_counts` from the supervision agency list to the overview for one selected agency. The inventory includes all currently saved records, independently of the activity period.
+
 ## [1.11.1-rc.1] - 2026-12-16
 
 - Page supervisor simulation results before loading their details and aggregate the overview within the selected period, preserving historical attribution and exact totals.

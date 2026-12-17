@@ -4,16 +4,16 @@ import asyncio
 from datetime import timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import and_, case, func, or_, select, union_all
+from sqlalchemy import and_, case, func, or_, select, text, union_all
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.supervision_definitions import AUDIT_ACTIONS
 from app.models import AuditEvents, AuthSessions, GtfsAgencies, GtfsTrips, SupervisionState, Users
 from app.schemas.supervision import (
-    AgencyDistribution, AgencySummary, Coverage, EventSummary, Overview,
+    AgencyDistribution, AgencyListItem, Coverage, EventSummary, Overview,
     SessionSummary, SupervisionMeta, SupervisionPage, UserSummary, WorkSummary,
 )
-from app.services.supervision_context import WORK_MODELS, context_for_ids, work_context
+from app.services.supervision_context import WORK_MODELS, context_for_ids, direct_work_agencies, work_context
 from app.services.supervision_runs import CONTEXT_BATCH_SIZE, run_page, run_status_counts
 from app.services.supervision_privacy import event_metadata
 from app.services.supervision_labels import enrich_labels
@@ -251,17 +251,28 @@ class SupervisionReader:
         if filters.agency_id:
             query = query.where(GtfsAgencies.id == filters.agency_id)
         query = self.search(query, filters, GtfsAgencies.agency_name)
-        page = await self.page(query, filters, [GtfsAgencies.id.desc()], lambda r: dict(r), ['saved_work'], window)
-        if not page.items or not filters.include_work_counts:
-            return page
-        counts = {row['id']: {} for row in page.items}
-        for kind in WORK_MODELS:
-            context = work_context(kind)
-            rows = await self.db.execute(select(context.c.agency_id, func.count()).where(context.c.agency_id.in_(counts)).group_by(context.c.agency_id))
-            for agency, count in rows:
-                counts[agency][kind] = count
-        page.items = [AgencySummary(**row, current_work_counts={kind: counts[row['id']].get(kind, 0) for kind in WORK_MODELS}) for row in page.items]
-        return page
+        return await self.page(query, filters, [GtfsAgencies.id.desc()], lambda row: AgencyListItem(**row),
+                               ['saved_work'], window)
+
+    async def agency_work_count(self, kind, agency_id):
+        model = WORK_MODELS[kind]
+        if kind == 'gtfs-routes':
+            # Routes have no personal workspace. Use the canonical attribution.
+            ctx = work_context(kind)
+            return await self.db.scalar(select(func.count()).select_from(ctx).where(ctx.c.agency_id == agency_id))
+        keys = select(model.id)
+        if kind == 'auxiliary-trips':
+            keys = keys.where(model.status != 'gtfs')
+        direct = direct_work_agencies(kind, keys)
+        count = await self.db.scalar(select(func.count()).select_from(direct).where(direct.c.agency_id == agency_id))
+        cursor = await self.db.stream_scalars(select(direct.c.id).where(direct.c.agency_id.is_(None)))
+        try:
+            async for ids in cursor.partitions(CONTEXT_BATCH_SIZE):
+                ctx = context_for_ids(kind, ids)
+                count += await self.db.scalar(select(func.count()).select_from(ctx).where(ctx.c.agency_id == agency_id))
+        finally:
+            await cursor.close()
+        return count
 
     async def overview(self, filters):
         window = self.window(filters, default=True)
@@ -308,7 +319,13 @@ class SupervisionReader:
         if filters.agency_id:
             security = security.where(AuditEvents.resource_agency_id == filters.agency_id)
         items = sorted(distribution.values(), key=lambda i: (str(i.agency_id or ''), i.agency_scope))
-        return Overview(**{'from': window[0], 'to': window[1]},
+        work_counts = None
+        if filters.agency_id is not None:
+            # These short attribution queries run in batches. Compiling their
+            # expressions with PostgreSQL JIT costs more than evaluating them.
+            await self.db.execute(text("SET LOCAL jit = off"))
+            work_counts = {kind: await self.agency_work_count(kind, filters.agency_id) for kind in WORK_MODELS}
+        return Overview(current_work_counts=work_counts, **{'from': window[0], 'to': window[1]},
                         active_users_last_15_minutes=sum(i.active_users_last_15_minutes for i in items),
                         login_successes=sum(i.login_successes for i in items), simulation_submissions=sum(i.simulation_submissions for i in items),
                         security_rejections=await self.db.scalar(security), prediction_runs=statuses['prediction'], optimization_runs=statuses['optimization'],

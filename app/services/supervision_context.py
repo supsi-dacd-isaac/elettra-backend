@@ -47,9 +47,13 @@ def _optimization_links(kind, run_ids=None):
     return union_all(*queries).cte('optimization_' + kind + '_links')
 
 
+def _workspace_kind(kind):
+    return {'bus-models': 'model', 'buses': 'bus', 'depots': 'depot', 'shifts': 'shift',
+            'auxiliary-trips': 'auxiliary_trip'}.get(kind, kind)
+
+
 def _workspace_assignment(kind, model, run_ids):
-    resource_kind = {'bus-models':'model', 'buses':'bus', 'depots':'depot', 'shifts':'shift',
-                     'auxiliary-trips':'auxiliary_trip'}.get(kind, kind)
+    resource_kind = _workspace_kind(kind)
     stamp = literal_column(f'public.{model.__tablename__}.personal_workspace_id', type_=Uuid)
     link = WorkspaceResourceLinks
     workspace = PersonalWorkspaces
@@ -64,18 +68,19 @@ def _workspace_assignment(kind, model, run_ids):
     return assignment.cte('assigned_' + kind.replace('-', '_'))
 
 
-def direct_run_agencies(kind, keys):
+def direct_work_agencies(kind, keys):
     """Read snapshot, preserved or workspace agency. NULL requires legacy resolution."""
     model = WORK_MODELS[kind]
     provenance = SupervisionAgencyProvenance
-    query = keys.add_columns(model.status).outerjoin(
+    query = keys.outerjoin(
         provenance, and_(provenance.resource_kind == kind, provenance.resource_id == model.id))
-    evidence = [(model.agency_id_at_creation, model.agency_name_at_creation, 'recorded'),
-                (provenance.agency_id, provenance.agency_name, 'preserved_before_global_scope')]
-    if workspace_mode():
+    evidence = [(provenance.agency_id, provenance.agency_name, 'preserved_before_global_scope')]
+    if hasattr(model, 'agency_id_at_creation'):
+        evidence.insert(0, (model.agency_id_at_creation, model.agency_name_at_creation, 'recorded'))
+    if workspace_mode() and kind != 'gtfs-routes':
         link = WorkspaceResourceLinks
         stamp = literal_column(f'public.{model.__tablename__}.personal_workspace_id', type_=Uuid)
-        query = (query.outerjoin(link, and_(link.resource_kind == kind, link.resource_id == model.id))
+        query = (query.outerjoin(link, and_(link.resource_kind == _workspace_kind(kind), link.resource_id == model.id))
                  .outerjoin(PersonalWorkspaces, PersonalWorkspaces.id == func.coalesce(stamp, link.workspace_id))
                  .outerjoin(GtfsAgencies, GtfsAgencies.id == PersonalWorkspaces.agency_id))
         evidence.append((GtfsAgencies.id, GtfsAgencies.agency_name, 'workspace'))
