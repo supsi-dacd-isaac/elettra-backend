@@ -95,8 +95,8 @@ def _work_context(kind, include_provenance, with_workspaces):
     return _build_work_context(kind, include_provenance, with_workspaces)
 
 
-def run_context(kind, run_ids):
-    return _build_work_context(kind, True, workspace_mode(), run_ids)
+def context_for_ids(kind, resource_ids):
+    return _build_work_context(kind, True, workspace_mode(), resource_ids)
 
 
 def runs_owned_by(kind, user_id, run_ids):

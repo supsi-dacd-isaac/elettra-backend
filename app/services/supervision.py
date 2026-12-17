@@ -8,13 +8,13 @@ from sqlalchemy import and_, case, func, or_, select, union_all
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.supervision_definitions import AUDIT_ACTIONS
-from app.models import AuditEvents, AuthSessions, GtfsAgencies, SupervisionState, Users
+from app.models import AuditEvents, AuthSessions, GtfsAgencies, GtfsTrips, SupervisionState, Users
 from app.schemas.supervision import (
     AgencyDistribution, AgencySummary, Coverage, EventSummary, Overview,
     SessionSummary, SupervisionMeta, SupervisionPage, UserSummary, WorkSummary,
 )
-from app.services.supervision_context import WORK_MODELS, work_context
-from app.services.supervision_runs import run_page, run_status_counts
+from app.services.supervision_context import WORK_MODELS, context_for_ids, work_context
+from app.services.supervision_runs import CONTEXT_BATCH_SIZE, run_page, run_status_counts
 from app.services.supervision_privacy import event_metadata
 from app.services.supervision_labels import enrich_labels
 
@@ -198,9 +198,40 @@ class SupervisionReader:
         rows, total = await run_page(self.db, filters, window)
         return await self.page_response(rows, total, filters, self.work_dto, ['saved_work'], window)
 
+    async def auxiliary_trips(self, filters, window):
+        keys = select(GtfsTrips.id).where(GtfsTrips.status != 'gtfs')
+        ordered = keys.order_by(GtfsTrips.id.desc())
+        if filters.user_id is None and filters.agency_id is None and filters.agency_context_source is None:
+            total = await self.db.scalar(select(func.count()).select_from(keys.subquery()))
+            page_ids = (await self.db.scalars(ordered.offset(filters.skip).limit(filters.limit))).all()
+        else:
+            total, page_ids = 0, []
+            cursor = await self.db.stream_scalars(ordered)
+            try:
+                async for ids in cursor.partitions(CONTEXT_BATCH_SIZE):
+                    ctx = context_for_ids('auxiliary-trips', ids)
+                    matches = select(ctx.c.id)
+                    for column, value in ((ctx.c.owner_user_id, filters.user_id), (ctx.c.agency_id, filters.agency_id),
+                                          (ctx.c.agency_context_source, filters.agency_context_source)):
+                        if value is not None:
+                            matches = matches.where(column == value)
+                    matched = (await self.db.scalars(matches.order_by(ctx.c.id.desc()))).all()
+                    start = max(0, filters.skip - total)
+                    page_ids.extend(matched[start:start + filters.limit - len(page_ids)])
+                    total += len(matched)
+            finally:
+                await cursor.close()
+        rows = []
+        if page_ids:
+            ctx = context_for_ids('auxiliary-trips', page_ids)
+            rows = (await self.db.execute(select(ctx).order_by(ctx.c.id.desc()))).mappings().all()
+        return await self.page_response(rows, total, filters, self.work_dto, ['saved_work'], window)
+
     async def works(self, filters, kinds):
         dated = all(hasattr(WORK_MODELS[kind], 'created_at') for kind in kinds)
         window = self.window(filters, dated=dated)
+        if kinds == ['auxiliary-trips']:
+            return await self.auxiliary_trips(filters, window)
         contexts = [work_context(kind) for kind in kinds]
         source = union_all(*(select(context) for context in contexts)).subquery()
         query = self.dates(select(source), source.c.created_at, window)

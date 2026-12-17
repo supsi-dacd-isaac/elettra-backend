@@ -642,3 +642,31 @@ async def test_run_pages_keep_tied_ids_and_filter_before_pagination(supervision)
     assert page.json()['total'] == len(ids)
     assert [row['id'] for row in page.json()['items']] == sorted(map(str, ids), reverse=True)[20:]
     assert max(batches) <= 5 and len(batches) > 1
+
+
+@pytest.mark.asyncio
+async def test_auxiliary_pages_filter_candidates_before_offset(supervision, monkeypatch):
+    from app.services import supervision as service
+    x, d = supervision, supervision.data
+    monkeypatch.setattr(service, 'CONTEXT_BATCH_SIZE', 5)
+    owners = {}
+    for i in range(26):
+        rid = uuid4()
+        owner = d.other if i % 6 == 0 else d.owner
+        await x.c.execute("""INSERT INTO public.gtfs_trips (id,route_id,service_id,gtfs_service_id,trip_id,status)
+            SELECT $1,route_id,service_id,gtfs_service_id,$2,'transfer' FROM public.gtfs_trips WHERE id=$3""",
+                          rid, str(rid), d.aux)
+        await x.c.execute("""INSERT INTO public.elevation_profile_jobs(trip_id,payload,output_object_name)
+            VALUES($1,$2,'local')""", rid, json.dumps({'owner_user_id': str(owner)}))
+        owners[rid] = owner
+    owners[d.aux] = d.owner
+    expected = sorted((str(rid) for rid, owner in owners.items() if owner == d.owner), reverse=True)
+    for offset in (0, 20, 100):
+        page = await get(x, '/resources/auxiliary-trips', user_id=d.owner, agency_id=d.agency, skip=offset)
+        assert page.status_code == 200, page.text
+        assert page.json()['total'] == len(expected)
+        assert [row['id'] for row in page.json()['items']] == expected[offset:offset + 20]
+    unfiltered = await get(x, '/resources/auxiliary-trips', limit=50)
+    assert unfiltered.json()['total'] == len(owners)
+    assert str(d.trip) not in [item['id'] for item in unfiltered.json()['items']]
+    assert (await get(x, f'/resources/auxiliary-trips/{d.trip}')).status_code == 404

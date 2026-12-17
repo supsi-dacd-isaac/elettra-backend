@@ -4,7 +4,7 @@ from collections import Counter
 from sqlalchemy import BigInteger, Text, Uuid, column, false, func, literal, or_, select, union_all
 from sqlalchemy.dialects.postgresql import JSONB
 
-from app.services.supervision_context import WORK_MODELS, direct_run_agencies, run_context, runs_owned_by
+from app.services.supervision_context import WORK_MODELS, direct_run_agencies, context_for_ids, runs_owned_by
 
 
 # Keep evidence joins and optimization JSON expansion bounded on long histories.
@@ -37,7 +37,7 @@ async def run_status_counts(db, kind, window, agency_id):
     cursor = await db.stream_scalars(unresolved)
     try:
         async for ids in cursor.partitions(CONTEXT_BATCH_SIZE):
-            legacy = run_context(kind, ids)
+            legacy = context_for_ids(kind, ids)
             for agency, name, status, count in await db.execute(_count_by_status(legacy, agency_id)):
                 historical[agency, name, status] += count
     finally:
@@ -100,7 +100,7 @@ async def _matching_page(db, ordered, kinds, filters):
                     owners = runs_owned_by(kind, filters.user_id, ids)
                     query = select(owners.c.id)
                 else:
-                    ctx = run_context(kind, ids)
+                    ctx = context_for_ids(kind, ids)
                     query = select(ctx.c.id)
                     for column, value in ((ctx.c.owner_user_id, filters.user_id),
                                           (ctx.c.agency_id, filters.agency_id),
@@ -136,6 +136,6 @@ async def run_page(db, filters, window):
     for kind in kinds:
         ids = [rid for source, rid in page if source == kind]
         if ids:
-            rows = (await db.execute(select(run_context(kind, ids)))).mappings()
+            rows = (await db.execute(select(context_for_ids(kind, ids)))).mappings()
             details.update(((kind, row['id']), row) for row in rows)
     return [details[key] for key in page], total
