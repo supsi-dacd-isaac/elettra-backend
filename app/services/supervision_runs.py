@@ -67,17 +67,16 @@ def _candidates(kind, filters, window):
         # A different recorded owner is either the sole owner or conflicting
         # evidence. Neither can resolve to the requested user.
         keys = keys.where(or_(model.user_id.is_(None), model.user_id == filters.user_id))
-        owners = runs_owned_by(kind, filters.user_id)
-        keys = keys.join(owners, owners.c.id == model.id)
     if filters.agency_id is None and filters.agency_context_source is None:
-        return keys.add_columns(false().label('needs_context'))
+        return keys.add_columns(literal(filters.user_id is not None).label('needs_context'))
 
     direct = direct_run_agencies(kind, keys)
     legacy = direct.c.agency_id.is_(None)
     source = filters.agency_context_source
     if source in ('workspace', 'recorded', 'preserved_before_global_scope'):
         legacy = false()
-    query = select(direct.c.id, direct.c.created_at, direct.c.kind, legacy.label('needs_context'))
+    query = select(direct.c.id, direct.c.created_at, direct.c.kind,
+                   (literal(True) if filters.user_id is not None else legacy).label('needs_context'))
     if filters.agency_id is not None:
         query = query.where(or_(legacy, direct.c.agency_id == filters.agency_id))
     if source is not None:
@@ -97,12 +96,17 @@ async def _matching_page(db, ordered, kinds, filters):
                 ids = [row.id for row in batch if row.needs_context and row.kind == kind]
                 if not ids:
                     continue
-                ctx = run_context(kind, ids)
-                query = select(ctx.c.id)
-                for column, value in ((ctx.c.agency_id, filters.agency_id),
-                                      (ctx.c.agency_context_source, filters.agency_context_source)):
-                    if value is not None:
-                        query = query.where(column == value)
+                if filters.user_id is not None and filters.agency_id is None and filters.agency_context_source is None:
+                    owners = runs_owned_by(kind, filters.user_id, ids)
+                    query = select(owners.c.id)
+                else:
+                    ctx = run_context(kind, ids)
+                    query = select(ctx.c.id)
+                    for column, value in ((ctx.c.owner_user_id, filters.user_id),
+                                          (ctx.c.agency_id, filters.agency_id),
+                                          (ctx.c.agency_context_source, filters.agency_context_source)):
+                        if value is not None:
+                            query = query.where(column == value)
                 matched.update((kind, rid) for rid in await db.scalars(query))
             for row in batch:
                 key = (row.kind, row.id)
@@ -120,7 +124,7 @@ async def run_page(db, filters, window):
     candidates = union_all(*[_candidates(k, filters, window) for k in kinds]).subquery()
     ordered = select(candidates).order_by(candidates.c.created_at.desc().nulls_last(),
                                           candidates.c.id.desc(), candidates.c.kind.desc())
-    requires_resolution = (filters.agency_context_source in ('derived_current', 'unknown') or
+    requires_resolution = (filters.user_id is not None or filters.agency_context_source in ('derived_current', 'unknown') or
                            (filters.agency_id is not None and filters.agency_context_source is None))
     if requires_resolution:
         page, total = await _matching_page(db, ordered, kinds, filters)

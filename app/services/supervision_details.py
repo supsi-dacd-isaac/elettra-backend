@@ -11,7 +11,7 @@ from app.models import (
 )
 from app.schemas.supervision import EventDetail, RelatedReference, UserDetail, WorkDetail
 from app.services.supervision import not_found
-from app.services.supervision_context import WORK_MODELS, work_context
+from app.services.supervision_context import WORK_MODELS, run_context, work_context
 from app.services.supervision_privacy import saved_json
 from app.services.supervision_labels import enrich_labels
 
@@ -122,7 +122,7 @@ async def trip_data(db, trip_ids):
 
 
 async def work_detail(reader, kind, resource_id):
-    context = work_context(kind)
+    context = run_context(kind, [resource_id]) if kind in {'optimization', 'prediction'} else work_context(kind)
     row = (await reader.db.execute(select(context).where(context.c.id == resource_id))).mappings().first()
     if row is None:
         raise not_found()

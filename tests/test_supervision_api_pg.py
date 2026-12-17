@@ -624,3 +624,21 @@ async def test_run_pages_keep_tied_ids_and_filter_before_pagination(supervision)
         assert response.status_code == 200, response.text
         assert response.json()['total'] == count
         assert str(disputed) not in [row['id'] for row in response.json()['items']]
+
+    # Resolve several batches before applying the second-page offset.
+    from app.services import supervision_runs
+    original = supervision_runs.runs_owned_by
+    batches = []
+
+    def bounded_owners(kind, user, ids):
+        batches.append(len(ids))
+        return original(kind, user, ids)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(supervision_runs, 'CONTEXT_BATCH_SIZE', 5)
+        patch.setattr(supervision_runs, 'runs_owned_by', bounded_owners)
+        page = await get(x, '/runs', user_id=d.owner, kind='optimization', status='completed', skip=20, **period)
+    assert page.status_code == 200, page.text
+    assert page.json()['total'] == len(ids)
+    assert [row['id'] for row in page.json()['items']] == sorted(map(str, ids), reverse=True)[20:]
+    assert max(batches) <= 5 and len(batches) > 1

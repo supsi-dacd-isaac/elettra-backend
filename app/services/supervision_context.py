@@ -99,8 +99,8 @@ def run_context(kind, run_ids):
     return _build_work_context(kind, True, workspace_mode(), run_ids)
 
 
-def runs_owned_by(kind, user_id):
-    return _build_work_context(kind, False, workspace_mode(), filter_owner=user_id)
+def runs_owned_by(kind, user_id, run_ids):
+    return _build_work_context(kind, False, workspace_mode(), run_ids, filter_owner=user_id)
 
 
 def _build_work_context(kind, include_provenance, with_workspaces, run_ids=None, *, filter_owner=None):
