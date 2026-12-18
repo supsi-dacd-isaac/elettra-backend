@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.11.1-rc.3] - 2026-12-18
+
+- Include the installed FastAPI version in the public deployment version response so frontend 1.6.1-rc.3 can display it in About.
+
 ## [1.11.1-rc.2] - 2026-12-18
 
 - Add the optional user filter to the paginated supervisor agency directory, selecting every agency where that user has a personal workspace.

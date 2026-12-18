@@ -8,6 +8,7 @@ import os
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, UTC
+import fastapi
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -675,7 +676,7 @@ async def root():
 async def deployment_version(response: Response):
     """Lightweight public image version; does not probe models or the database."""
     response.headers["Cache-Control"] = "no-store"
-    return {"version": settings.app_version}
+    return {"version": settings.app_version, "fastapi_version": fastapi.__version__}
 
 
 @app.get(
