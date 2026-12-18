@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## [1.11.1-rc.2] - 2026-12-18
 
+- Add the optional user filter to the paginated supervisor agency directory, selecting every agency where that user has a personal workspace.
+- Keep agency name lookup lightweight and preserve the paginated agency list without saved-work aggregates. Pair with frontend 1.6.1-rc.2.
 - Move `current_work_counts` from the supervision agency list to the overview for one selected agency. The inventory includes all currently saved records, independently of the activity period.
 
 ## [1.11.1-rc.1] - 2026-12-16
