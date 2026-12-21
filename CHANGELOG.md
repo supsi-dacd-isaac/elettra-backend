@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.11.1] - 2026-12-21
+
+- Improve supervisor query performance, pagination, user and agency filters, and historical resource attribution. Keep saved-work inventory counts in the selected agency overview.
+- Include the installed FastAPI version in deployment metadata and complete the authentication regression test tooling. Pair with frontend 1.6.1. No database migration is required from 1.11.0.
+
 ## [1.11.1-rc.3] - 2026-12-18
 
 - Include the installed FastAPI version in the public deployment version response so frontend 1.6.1-rc.3 can display it in About.
